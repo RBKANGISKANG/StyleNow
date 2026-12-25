@@ -1454,6 +1454,7 @@ function PayoutsPanel({ shopId, ownerKey, onChanged }: { shopId: string; ownerKe
         {ready ? t('po_ready') : st.connected ? t('po_pending') : t('po_none')}
       </p>
       <p className="muted">{t('po_free', { date, pct: st.commissionPct })}</p>
+      {st.ownCustomersFree && <p className="muted po-own">🤝 {t('po_own')}</p>}
       {st.waitingCents > 0 && !ready && <p><b>{t('po_waiting', { amount: money(st.waitingCents, lang) })}</b></p>}
       {st.deadline && !ready && <p className="muted">{t('po_deadline', { date: new Date(st.deadline).toLocaleDateString(locale) })}</p>}
       {!ready && (

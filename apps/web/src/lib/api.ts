@@ -3289,7 +3289,7 @@ async function adminFetch(url: string, method = 'GET', body?: unknown): Promise<
 }
 
 type RawOverview = ReturnType<typeof store.platformOverview>;
-// liveSince/freeUntil: the first 12 months on the platform carry no commission (engine-side).
+// liveSince/freeUntil: the first six months on the platform carry no commission (engine-side).
 export type PlatformRow = RawOverview['rows'][number] & { slug: string; liveSince?: string; freeUntil?: string };
 export interface PlatformOverview {
   rows: PlatformRow[];
@@ -3311,13 +3311,23 @@ export async function apiAdminDecide(id: string, action: 'approve' | 'reject', r
   return action === 'approve' ? store.approveApplication(id) : store.rejectApplication(id, reason ?? '');
 }
 
-export async function apiAdminSettings(): Promise<{ requireApproval: boolean }> {
+export async function apiAdminSettings(): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
   if (backendMode() === 'server') return (await adminFetch('/api/admin/settings')).settings;
   await readyForRead();
   return store.platformSettings();
 }
 
-export async function apiAdminSetRequireApproval(on: boolean): Promise<{ requireApproval: boolean }> {
+/** Platform switch: a business's own customers stay commission-free however they book later. */
+export async function apiAdminSetOwnCustomersFree(on: boolean): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
+  if (backendMode() === 'server') {
+    return (await adminFetch('/api/admin/settings', 'PATCH', { ownCustomersFree: on })).settings;
+  }
+  await localWrite();
+  store.setOwnCustomersFree(on);
+  return store.platformSettings();
+}
+
+export async function apiAdminSetRequireApproval(on: boolean): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { requireApproval: on })).settings;
   }
@@ -3366,6 +3376,8 @@ export interface PayoutStatus {
   waitingCents: number;
   commissionPct: number;
   freeUntil: string;
+  /** platform rule: the business's own customers never cost commission, however they book */
+  ownCustomersFree: boolean;
 }
 
 /** null when there is no server (static/local) — payouts need a secret key. */

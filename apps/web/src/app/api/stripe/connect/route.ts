@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireShopAccess } from '@/app/api/_lib/guards';
-import { payoutAccount, shopById, commissionFreeUntil, PLATFORM_COMMISSION_PCT, waitingPayouts } from '@/core/store';
+import { payoutAccount, shopById, commissionFreeUntil, platformSettings, PLATFORM_COMMISSION_PCT, waitingPayouts } from '@/core/store';
 import { stripeConfigured } from '@/lib/stripe-server';
 import { accountNeeds, createCustomAccount, ibanOk, updateAccount, uploadIdentityDocument, type DueGroup, type PersonDetails, type SignupDetails } from '@/lib/stripe-connect';
 
@@ -45,6 +45,7 @@ async function view(shopId: string) {
     waitingCents: waitingPayouts(shopId).reduce((n, b) => n + (b.payout?.cents ?? 0), 0),
     commissionPct: PLATFORM_COMMISSION_PCT,
     freeUntil: commissionFreeUntil(shopId),
+    ownCustomersFree: platformSettings().ownCustomersFree,
   };
 }
 

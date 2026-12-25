@@ -87,8 +87,8 @@ function poweredBy(b: Booking): string {
   const de = lang(b) === 'de';
   const url = `${siteOrigin()}/partner?utm_source=email`;
   return de
-    ? `\n\n—\nGebucht mit StyleNow. Eigenes Studio oder eigener Salon? 12 Monate ohne Provision starten:\n${url}`
-    : `\n\n—\nBooked with StyleNow. Own a salon or studio? Start with 12 months commission-free:\n${url}`;
+    ? `\n\n—\nGebucht mit StyleNow. Eigenes Studio oder eigener Salon? 6 Monate ohne Provision starten:\n${url}`
+    : `\n\n—\nBooked with StyleNow. Own a salon or studio? Start with 6 months commission-free:\n${url}`;
 }
 
 async function tellGuest(event: BookingEvent | 'reminder', b: Booking): Promise<boolean> {

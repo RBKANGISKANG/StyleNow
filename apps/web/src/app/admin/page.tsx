@@ -20,6 +20,7 @@ import {
   apiAdminDecide,
   apiAdminOverview,
   apiAdminSetPaused,
+  apiAdminSetOwnCustomersFree,
   apiAdminSetRequireApproval,
   apiAdminSettings,
   type PlatformOverview,
@@ -92,6 +93,7 @@ export default function AdminPage() {
   const [apps, setApps] = useState<ShopApplication[]>([]);
   const [overview, setOverview] = useState<PlatformOverview | null>(null);
   const [requireApproval, setRequire] = useState(false);
+  const [ownFree, setOwnFree] = useState(true);
   const [selected, setSelected] = useState<Selected>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -114,6 +116,7 @@ export default function AdminPage() {
       setApps(a);
       setOverview(o);
       setRequire(s.requireApproval);
+      setOwnFree(s.ownCustomersFree);
       setError(null);
     } catch (e) {
       onError(e);
@@ -244,6 +247,25 @@ export default function AdminPage() {
         <span>
           <b>{t('adm_require')}</b>
           <span className="adm-muted"> — {t(requireApproval ? 'adm_require_on' : 'adm_require_off')}</span>
+        </span>
+      </label>
+
+      <label className="adm-require adm-own panel">
+        <span className="switch">
+          <input
+            type="checkbox"
+            checked={ownFree}
+            disabled={busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(() => apiAdminSetOwnCustomersFree(on));
+            }}
+          />
+          <span className="knob" />
+        </span>
+        <span>
+          <b>{t('adm_own')}</b>
+          <span className="adm-muted"> — {t(ownFree ? 'adm_own_on' : 'adm_own_off')}</span>
         </span>
       </label>
 
@@ -379,7 +401,7 @@ export default function AdminPage() {
   );
 }
 
-/** "Free until <date>" while a salon is inside its commission-free first 12 months. */
+/** "Free until <date>" while a salon is inside its commission-free first months. */
 function FreeBadge({ row }: { row: PlatformRow }) {
   const { t, lang } = useI18n();
   if (!row.freeUntil || row.freeUntil <= todayIso()) return null;

@@ -2432,9 +2432,17 @@ if (walkInShop()) {
   setBookingStatus(shop.id, held, 'completed');
   const row = platformOverview(addDays(todayIso(), -1), todayIso()).rows.find((r) => r.shopId === shop.id)!;
   assert.equal(row.onlineCompletedCents, b.quote.totalCents, 'the completed online booking is counted');
-  assert.equal(row.commissionCents, 0, 'but a new salon pays no commission in its first year');
+  assert.equal(row.commissionCents, 0, 'but a new salon pays no commission in its first six months');
   assert.equal(row.liveSince, todayIso());
-  assert.equal(row.freeUntil, `${Number(todayIso().slice(0, 4)) + 1}${todayIso().slice(4)}`.replace(/-02-29$/, '-02-28'));
+  assert.equal(storeAll.COMMISSION_FREE_MONTHS, 6, 'six free months, not a year');
+  const plusMonths = (iso: string, n: number) => {
+    const [y, mo, d] = iso.split('-').map(Number);
+    const t = mo - 1 + n;
+    const ny = y + Math.floor(t / 12);
+    const nm = (t % 12) + 1;
+    return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(d, new Date(Date.UTC(ny, nm, 0)).getUTCDate())).padStart(2, '0')}`;
+  };
+  assert.equal(row.freeUntil, plusMonths(todayIso(), 6), 'commission starts six months after going live');
 
   // Pausing hides it and stops new bookings.
   setShopPaused(shop.id, true);
@@ -2792,18 +2800,101 @@ if (walkInShop()) {
   assert.equal(g.distribution.under10 + g.distribution.from10to20 + g.distribution.over20, g.liveBusinesses, 'every business sits in one band');
   assert.ok(g.retention.pct >= 0 && g.retention.pct <= 100);
   assert.ok(g.viral.invitesConverted <= g.viral.newCustomers + g.viral.newBusinesses, 'invites cannot exceed newcomers');
-  const m = storeAll.valuationModel({ businesses: [400, 2500, 7000], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [0, 0, 0], multiple: 5 });
+  const base = { businesses: [400, 2500, 7000] as [number, number, number], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [0, 0, 0] as [number, number, number], multiple: 5 };
+  const m = storeAll.valuationModel(base);
+  assert.equal(m.freeMonths, 6, 'the model uses the platform\'s six free months');
   assert.equal(m.perBusinessYearCents, 142560, '20 × 12 × 45 € × 12 % × 1.1 = 1,425.60 € a year per paying business');
-  assert.equal(m.years[0].paying, 0, 'year 1: everyone is in the free year');
-  assert.equal(m.years[1].paying, 400, 'year 2: last year’s businesses pay');
-  assert.equal(m.runRateCents, 2500 * 142560 + 4500 * 12960, 'run-rate: year-2 base pays commission, newcomers only extras');
+  assert.equal(m.years[0].paying, 200, 'end of year 1: the businesses that joined in the first half pay');
+  assert.equal(m.years[1].paying, 1450, 'end of year 2: everyone live six months earlier pays');
+  assert.equal(m.runRateCents, 4750 * 142560 + 2250 * 12960, 'run-rate: businesses older than six months pay commission, newcomers only extras');
   assert.equal(m.valueCents, m.runRateCents * 5);
-  const all = storeAll.valuationModel({ businesses: [400, 2500, 7000], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [100, 0, 0], multiple: 5, cardSharePct: 100 });
+  const year = storeAll.valuationModel({ ...base, freeMonths: 12 });
+  assert.equal(year.years[0].paying, 0, 'with a free year nobody pays in year 1');
+  assert.ok(year.years[0].revenueCents < m.years[0].revenueCents, 'a shorter free period brings income earlier');
+  const all = storeAll.valuationModel({ ...base, costsPerYearCents: [100, 0, 0], cardSharePct: 100 });
   const y2 = all.years[1];
   assert.equal(y2.grossProfitCents, Math.round(y2.revenueCents * (1 - (0.015 + 25 / 4500))), 'all by card: StyleNow pays 1.5 % + its share of 25 ct on its income');
   assert.equal(all.years[0].profitCents, all.years[0].grossProfitCents - 100, 'profit = gross profit − costs');
-  const cash = storeAll.valuationModel({ businesses: [400, 2500, 7000], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [0, 0, 0], multiple: 5, cardSharePct: 0 });
+  const cash = storeAll.valuationModel({ ...base, cardSharePct: 0 });
   assert.equal(cash.years[1].grossProfitCents, cash.years[1].revenueCents, 'all paid at the salon: no card fees');
+}
+
+// ---- your customers stay your customers: the first booking decides, the platform can switch it off ----
+{
+  const { customerBroughtBy, setOwnCustomersFree, platformSettings, createShopBooking, platformShareCents, commissionFreeUntil, bookingLedger } = storeAll;
+  const shop = allShops()[2];
+  const other = allShops()[4];
+  const svc = effectiveServices(shop.id)[0];
+  let day = 2;
+  const slot = (shopId: string, serviceId: string, device: string) => {
+    for (; day <= 80; day++) {
+      const sl = availability(shopId, [serviceId], addDays(todayIso(), day), device).slots[0];
+      if (sl) {
+        day++; // every booking in this block sits on its own day
+        return sl.start;
+      }
+    }
+    throw new Error('no slot');
+  };
+  const book = (shopId: string, serviceId: string, device: string, extra: Record<string, unknown> = {}) => {
+    const h = createHold({ shopId, serviceIds: [serviceId], staffId: null, startsAt: slot(shopId, serviceId, device), deviceId: device, guestName: 'Own', idempotencyKey: `own-${device}-${day}`, ...extra });
+    return confirmBooking(h.bookingId, { method: 'card', label: 'x' });
+  };
+  const afterFree = (b: Booking) => ({ ...b, startsAt: Date.parse(`${commissionFreeUntil(b.shopId)}T10:00:00Z`) + 864e5 }) as Booking;
+  assert.equal(platformSettings().ownCustomersFree, true, 'the rule is on by default');
+
+  // Anna first came through the salon's QR code…
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-own-anna' }), null, 'never booked here');
+  const a1 = book(shop.id, svc.id, 'dev-own-anna', { source: 'salon_link' });
+  assert.equal(a1.source, 'salon_link');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-own-anna' }), 'business');
+  // …and rebooks inside the StyleNow app: still the salon's customer, no commission, ever.
+  const a2 = book(shop.id, svc.id, 'dev-own-anna');
+  assert.equal(a2.source, 'salon_link', 'a returning own customer stays commission-free however they book');
+  assert.equal(platformShareCents(afterFree(a2)), 0);
+  // At ANOTHER business StyleNow brought her: commission there.
+  const a3 = book(other.id, effectiveServices(other.id)[0].id, 'dev-own-anna');
+  assert.equal(a3.source, 'marketplace', 'the cross-booking is a StyleNow booking');
+  assert.ok(platformShareCents(afterFree(a3)) > 0);
+
+  // Ben found the salon on StyleNow: he stays a StyleNow customer there.
+  const b1 = book(shop.id, svc.id, 'dev-own-ben');
+  assert.equal(b1.source, 'marketplace');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-own-ben' }), 'stylenow');
+  assert.equal(book(shop.id, svc.id, 'dev-own-ben').source, 'marketplace', 'StyleNow brought him: commission stays');
+
+  // An abandoned checkout through the link proves nothing.
+  createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: slot(shop.id, svc.id, 'dev-own-cara'), deviceId: 'dev-own-cara', guestName: 'Cara', idempotencyKey: 'own-cara-hold', source: 'salon_link' });
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-own-cara' }), null, 'a hold that was never confirmed is not a booking');
+
+  // A booking the business types in itself (walk-in, phone) never costs commission…
+  const walk = createShopBooking(shop.id, [svc.id], null, slot(shop.id, svc.id, `shop:${shop.id}`), 'Dora', { phone: '+49 170 5550 199' });
+  assert.equal(walk.source, 'salon_link', 'entered by the business = its own customer');
+  assert.equal(platformShareCents(afterFree(walk)), 0);
+  assert.equal(platformShareCents(afterFree({ ...walk, source: 'marketplace' } as Booking)), 0, 'older data without the mark is still free');
+  // …and when Dora later installs the app, her phone number recognises her.
+  const d2 = book(shop.id, svc.id, 'dev-own-dora-new-phone', { guestPhone: '0170 5550199' });
+  assert.equal(d2.source, 'salon_link', 'same person by phone (+49 170… = 0170…)');
+  const e1 = book(shop.id, svc.id, 'dev-own-emil', { source: 'salon_link', guestEmail: 'Emil@Example.com' });
+  assert.equal(e1.source, 'salon_link');
+  assert.equal(book(shop.id, svc.id, 'dev-own-emil-laptop', { guestEmail: 'emil@example.com' }).source, 'salon_link', 'same person by email');
+
+  // The ledger shows the business which is which.
+  setBookingStatus(shop.id, a2.id, 'completed');
+  setBookingStatus(shop.id, b1.id, 'completed');
+  const rows = bookingLedger(shop.id, todayIso(), addDays(todayIso(), 120));
+  assert.equal(rows.find((r) => r.reference === a2.reference)?.origin, 'own');
+  assert.equal(rows.find((r) => r.reference === a2.reference)?.commissionCents, 0);
+  assert.equal(rows.find((r) => r.reference === b1.reference)?.origin, 'stylenow');
+
+  // The platform owner can switch the rule off: then only the link itself is free.
+  setOwnCustomersFree(false);
+  assert.equal(platformSettings().ownCustomersFree, false);
+  assert.equal(book(shop.id, svc.id, 'dev-own-anna').source, 'marketplace', 'rule off: an in-app rebooking is a StyleNow booking again');
+  assert.equal(book(shop.id, svc.id, 'dev-own-anna', { source: 'salon_link' }).source, 'salon_link', 'the link and QR code stay free either way');
+  assert.equal(a2.source, 'salon_link', 'what was agreed when a booking was made never changes afterwards');
+  setOwnCustomersFree(true);
+  assert.equal(platformSettings().requireApproval, false, 'the other switch is untouched');
 }
 
 console.log('OK — every batch checks out: payments, loyalty, floor, records, scheduling, money products, care & safety, discovery & ops, verticals, round 5, its review fixes, and paying at the salon');

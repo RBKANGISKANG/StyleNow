@@ -45,9 +45,12 @@ It signs up a salon with a test IBAN, completes payout setup with Stripe's test 
 
 ## Commission rule (built in)
 
-- First 12 months on the platform: no commission.
-- After that, 12 % on completed bookings **StyleNow brought** (search, map, deals) — whether paid online or at the salon.
-- Bookings through the salon's **own link or QR code** (dashboard → Shop) are always commission-free.
+- First 6 months on the platform: no commission (plus 1 month for every business a salon brings in, and 1 welcome month for the newcomer).
+- After that, 12 % on completed bookings **StyleNow brought** (search, map, deals, invites) — whether paid online or at the salon.
+- Bookings through the salon's **own link or QR code** (dashboard → Shop), and bookings the salon **enters itself** (walk-in, phone), are always commission-free.
+- **Your customers stay yours** (platform switch, on by default — Admin → "Own customers stay free"): a customer whose *first* booking at a salon came through its own link, QR code or its own entry never costs that salon commission, however they book later. The same customer still brings commission at *other* businesses they find on StyleNow. Customers are recognised by device, phone number or email. The decision is fixed on each booking when it is made, so switching the rule later never changes past bookings.
+- Card payments: Stripe's fee (1.5 % + €0.25) is deducted from the payout at cost; each side pays it on its own share.
+- The bookkeeping export (Dashboard → Revenue → CSV) shows per booking whose customer it was ("Own customer" / "StyleNow") and StyleNow's share.
 - The Prime extra is split 50/50.
 - Commission on visits paid at the salon is deducted from the salon's next payout; the admin shows what is still open per salon.
 

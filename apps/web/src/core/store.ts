@@ -510,8 +510,8 @@ interface State {
   bizInviteWins: Array<{ referrer: string; shopId: string; at: number }>; // a customer brought a business onto StyleNow
   bonusFreeMonths: Map<string, number>; // shopId → extra commission-free months earned
   pausedShops: Set<string>; // taken off search and booking by the platform
-  shopLiveSince: Map<string, string>; // shopId → ISO date it went live (commission-free year starts here)
-  platform: { requireApproval: boolean };
+  shopLiveSince: Map<string, string>; // shopId → ISO date it went live (the commission-free months start here)
+  platform: { requireApproval: boolean; ownCustomersFree: boolean };
   pushSubs: PushSub[]; // phones and browsers that asked for notifications
   pushVapid: { publicKey: string; privateKey: string } | null; // web-push server keys, made once
   customServices: Map<string, SeedService[]>; // shopId → services the shop added
@@ -617,7 +617,7 @@ const state: State =
     bonusFreeMonths: new Map(),
     pausedShops: new Set(),
     shopLiveSince: new Map(),
-    platform: { requireApproval: false },
+    platform: { requireApproval: false, ownCustomersFree: true },
     pushSubs: [],
     pushVapid: null,
     customServices: new Map(),
@@ -833,7 +833,7 @@ function restoreSnapshot(raw: string | null): void {
         bonusFreeMonths?: Array<[string, number]>;
         pausedShops?: string[];
         shopLiveSince?: Array<[string, string]>;
-        platform?: { requireApproval: boolean };
+        platform?: { requireApproval?: boolean; ownCustomersFree?: boolean };
         pushSubs?: PushSub[];
         pushVapid?: { publicKey: string; privateKey: string } | null;
         customServices?: Array<[string, SeedService[]]>;
@@ -908,7 +908,7 @@ function restoreSnapshot(raw: string | null): void {
       state.bonusFreeMonths = new Map(d.bonusFreeMonths ?? []);
       state.pausedShops = new Set(d.pausedShops ?? []);
       state.shopLiveSince = new Map(d.shopLiveSince ?? []);
-      state.platform = { requireApproval: d.platform?.requireApproval === true };
+      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false };
       state.pushSubs = Array.isArray(d.pushSubs) ? d.pushSubs : [];
       state.pushVapid = d.pushVapid ?? null;
       state.customServices = new Map(d.customServices ?? []);
@@ -3645,7 +3645,7 @@ export function createHold(input: HoldInput): HoldResult {
     paidCents: 0,
     guestName: input.guestName,
     guestPhone: input.guestPhone?.trim() || undefined,
-    source: input.source === 'salon_link' ? 'salon_link' : 'marketplace',
+    source: resolveBookingSource(input),
     referredBy: input.referralCode && referralUsable(input.referralCode, input.deviceId) ? state.referralCodes.get(input.referralCode.trim().toUpperCase()) : undefined,
     guestEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.guestEmail?.trim() ?? '') ? input.guestEmail!.trim().slice(0, 120) : undefined,
     guestNote: input.guestNote?.trim() || undefined,
@@ -6109,6 +6109,10 @@ export interface LedgerRow {
   feeCents: number;
   refundedCents: number;
   paymentLabel: string; // masked method or "at salon"
+  /** whose customer: the business's own (never commission) or brought by StyleNow */
+  origin: 'own' | 'stylenow';
+  /** StyleNow's share of this visit (commission + its Prime half); 0 for own customers and in the free months */
+  commissionCents: number;
 }
 
 export function bookingLedger(shopId: string, fromIso: string, toIso: string): LedgerRow[] {
@@ -6139,6 +6143,8 @@ export function bookingLedger(shopId: string, fromIso: string, toIso: string): L
       feeCents: completed ? 0 : (b.cancellation?.feeCents ?? 0),
       refundedCents: b.refundedCents ?? 0,
       paymentLabel: b.payment?.label ?? '',
+      origin: isOwnBooking(b) ? 'own' : 'stylenow',
+      commissionCents: completed ? (b.commission?.shareCents ?? platformShareCents(b)) : 0,
     });
   }
 
@@ -6635,7 +6641,7 @@ export function submitShopApplication(deviceId: string, data: Record<string, unk
   return app;
 }
 
-export function platformSettings(): { requireApproval: boolean } {
+export function platformSettings(): { requireApproval: boolean; ownCustomersFree: boolean } {
   return { ...state.platform };
 }
 
@@ -6679,9 +6685,66 @@ export function rejectApplication(id: string, reason: string): ShopApplication {
   return app;
 }
 
+/** Platform switch: do a business's own customers stay commission-free however they book later? */
+export function setOwnCustomersFree(on: boolean): void {
+  state.platform = { ...state.platform, ownCustomersFree: on };
+  persist();
+}
+
+/** The business's own booking: its link/QR, or typed in by the business itself (walk-in, phone). */
+export function isOwnBooking(b: Pick<Booking, 'source' | 'deviceId'>): boolean {
+  return b.source === 'salon_link' || (b.deviceId ?? '').startsWith('shop:');
+}
+
+/** Phone numbers compare on their last nine digits, so +49 170… and 0170… are the same person. */
+function phoneTail(p?: string): string {
+  const d = (p ?? '').replace(/\D/g, '');
+  return d.length >= 7 ? d.slice(-9) : '';
+}
+
+/** A booking that was really made: confirmed at some point, not an abandoned checkout. */
+function wasReallyBooked(b: Booking): boolean {
+  if (b.status === 'confirmed' || b.status === 'completed' || b.status === 'no_show') return true;
+  return (b.status === 'cancelled_by_customer' || b.status === 'cancelled_by_shop') && Boolean(b.payment || b.deviceId.startsWith('shop:'));
+}
+
+/**
+ * Whose customer is this at this business? The person's FIRST real booking
+ * there decides: if the business brought them (its own link or QR code, or
+ * it entered the booking itself), they are the business's customer; if they
+ * found it on StyleNow, StyleNow brought them. Matched by device, phone or
+ * email, so a walk-in who later installs the app is still recognised.
+ * null = never booked here before.
+ */
+export function customerBroughtBy(shopId: string, who: { deviceId: string; phone?: string; email?: string }): 'business' | 'stylenow' | null {
+  const phone = phoneTail(who.phone);
+  const email = (who.email ?? '').trim().toLowerCase();
+  const device = who.deviceId.startsWith('shop:') ? '' : who.deviceId;
+  let first: Booking | null = null;
+  for (const b of state.bookings.values()) {
+    if (b.shopId !== shopId || !wasReallyBooked(b)) continue;
+    const same = (device && b.deviceId === device) || (phone && phoneTail(b.guestPhone) === phone) || (email && (b.guestEmail ?? '').toLowerCase() === email);
+    if (!same) continue;
+    if (!first || b.createdAt < first.createdAt) first = b;
+  }
+  return first ? (isOwnBooking(first) ? 'business' : 'stylenow') : null;
+}
+
+/**
+ * Fixed when the booking is made and never looked up again: commission-free
+ * ('salon_link') when the guest came through the business's own link, when
+ * the business entered the booking itself, or — while the platform switch is
+ * on — when the guest is already that business's own customer.
+ */
+function resolveBookingSource(input: { shopId: string; deviceId: string; source?: 'salon_link' | 'marketplace'; guestPhone?: string; guestEmail?: string }): 'salon_link' | 'marketplace' {
+  if (input.source === 'salon_link' || input.deviceId.startsWith('shop:')) return 'salon_link';
+  if (state.platform.ownCustomersFree && customerBroughtBy(input.shopId, { deviceId: input.deviceId, phone: input.guestPhone, email: input.guestEmail }) === 'business') return 'salon_link';
+  return 'marketplace';
+}
+
 export const PLATFORM_COMMISSION_PCT = 12;
-/** Salons pay nothing for their first year on the platform. */
-export const COMMISSION_FREE_MONTHS = 12;
+/** Businesses pay no commission for their first six months on the platform. */
+export const COMMISSION_FREE_MONTHS = 6;
 /** The seeded launch salons count as live from the platform's launch. */
 const LAUNCH_DATE = '2026-03-01';
 
@@ -6724,7 +6787,7 @@ export interface PlatformShopRow {
  * The platform's view of every salon over a window: bookings made, money
  * booked, and the commission owed — the partner terms charge it only on
  * completed bookings paid online, so pay-at-salon visits carry none, and
- * nothing at all during a salon's first year on the platform.
+ * nothing at all during a salon's first free months on the platform.
  */
 export function platformOverview(fromIso: string, toIso: string): { rows: PlatformShopRow[]; totals: Omit<PlatformShopRow, 'shopId' | 'name' | 'district' | 'registered' | 'paused' | 'noShowPct' | 'ratingAvg' | 'liveSince' | 'freeUntil' | 'payouts' | 'owedCents'> } {
   const from = dayStart(fromIso);
@@ -6752,7 +6815,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     if (b.status === 'no_show') r.noShows += 1;
     if (b.status === 'completed') {
       if (b.payment && b.payment.method !== 'at_salon') r.onlineCompletedCents += b.quote.totalCents;
-      // StyleNow's share: marketplace guests after the free year + half the Prime premium
+      // StyleNow's share: marketplace guests after the free months + half the Prime premium
       r.chargeable += b.commission?.shareCents ?? platformShareCents(b);
     }
   }
@@ -8932,7 +8995,7 @@ export function integritySnapshot(): { bookings: Booking[]; giftCards: GiftCard[
  * A salon's own Stripe account. Once it can take charges, every online
  * payment for that salon is split at the source: the salon's share lands in
  * its Stripe balance and Stripe pays it out to the salon's bank on its own
- * schedule; the platform keeps only the commission (nothing in the first year).
+ * schedule; the platform keeps only the commission (nothing in the free months).
  */
 export interface PayoutAccount {
   accountId: string;
@@ -8967,7 +9030,7 @@ export function shopForPayoutAccount(accountId: string): string | null {
   return null;
 }
 
-/** Commission percent for a charge made on `iso` (YYYY-MM-DD): 0 inside the free year. */
+/** Commission percent for a charge made on `iso` (YYYY-MM-DD): 0 inside the free months. */
 export function commissionPctOn(shopId: string, iso: string): number {
   return iso < commissionFreeUntil(shopId) ? 0 : PLATFORM_COMMISSION_PCT;
 }
@@ -9027,7 +9090,7 @@ export function companyStatement(deviceId: string): CompanyStatement {
 // the salon's share move; a kept no-show fee stays with the platform. Cancelled before
 // that, the guest is refunded from the platform and the salon never had it.
 //
-//   normal price  → salon gets it, minus the commission (0 % in the free year)
+//   normal price  → salon gets it, minus the commission (0 % in the free months)
 //   Prime premium → split 50/50 between the salon and StyleNow
 //   vouchers      → paid to the salon only for the part actually used;
 //                   a balance unused a year after purchase is StyleNow income
@@ -9064,14 +9127,14 @@ function voucherPaidOnline(code?: string): boolean {
 /**
  * What StyleNow earns on one visit, whatever way it was paid:
  *   - guests who came through the salon's own link or QR code: no commission
- *   - guests StyleNow brought: the commission % (0 in the free year) of the price
+ *   - guests StyleNow brought: the commission % (0 in the free months) of the price
  *   - the Prime premium: half, either way
  */
 export function platformShareCents(b: Booking): number {
   const prime = Math.min(b.quote.primeCents ?? 0, b.quote.totalCents);
   const normal = b.quote.totalCents - prime;
   const iso = new Date(b.startsAt).toISOString().slice(0, 10);
-  const pct = b.source === 'salon_link' ? 0 : commissionPctOn(b.shopId, iso);
+  const pct = isOwnBooking(b) ? 0 : commissionPctOn(b.shopId, iso);
   // The salon always keeps half of the full Prime price; a level discount
   // comes out of StyleNow's half only.
   const list = b.quote.primeListCents ?? prime;
@@ -9079,10 +9142,9 @@ export function platformShareCents(b: Booking): number {
   return Math.round((normal * pct) / 100) + Math.max(0, prime - salonHalf);
 }
 
-/** The split of the online money for one booking. Pure — derived, never guessed. */
 /**
  * Card processing (Stripe, EU cards): passed on at cost, never marked up.
- * Each side pays the fee on its own part of the money, so in the free year
+ * Each side pays the fee on its own part of the money, so in the free months
  * the business pays the whole card fee and StyleNow pays nothing — and a
  * visit paid at the salon has no card fee at all.
  */
@@ -9093,6 +9155,7 @@ export function cardFeeCents(chargedCents: number): number {
   return chargedCents > 0 ? Math.round((chargedCents * CARD_FEE_PCT) / 100) + CARD_FEE_FIXED_CENTS : 0;
 }
 
+/** The split of the online money for one booking. Pure — derived, never guessed. */
 export function computeSalonPayout(b: Booking): Omit<SalonPayout, 'status' | 'at' | 'transferId'> {
   const card = b.stripe ? Math.max(0, b.stripe.chargedCents - b.stripe.refundedCents) : 0;
   const voucher = voucherPaidOnline(b.voucherCode) ? b.giftCents ?? 0 : 0;
@@ -9962,9 +10025,10 @@ export function growthMetrics(now = Date.now()): GrowthMetrics {
 
 /**
  * What StyleNow could be worth in 3 years — a planning model, not a valuation.
- * New businesses pay no commission in their first 12 months, so a year's
- * paying base is roughly the businesses that were live at the end of the
- * previous year.
+ * Simulated month by month: the number of live businesses grows in a straight
+ * line between the year-end targets, and a business starts paying commission
+ * once its free months are over (it still brings Prime, no-show and voucher
+ * income before that).
  */
 export interface ValuationInput {
   businesses: [number, number, number]; // live at the end of year 1, 2, 3
@@ -9973,28 +10037,52 @@ export interface ValuationInput {
   commissionPct: number;
   extrasPct: number; // Prime share, no-show fees, unused vouchers — on top of commission
   costsPerYearCents: [number, number, number];
-  multiple: number; // revenue multiple a buyer or investor might pay
+  multiple: number; // income multiple a buyer or investor might pay
   cardSharePct?: number; // share of bookings paid by card (the rest at the salon / by voucher)
+  freeMonths?: number; // commission-free months for a new business (default: the platform's)
 }
 
 export function valuationModel(i: ValuationInput) {
-  const perBizYear = i.bookingsPerBusiness * 12 * i.avgPriceCents * (i.commissionPct / 100) * (1 + i.extrasPct / 100);
+  const free = Math.max(0, i.freeMonths ?? COMMISSION_FREE_MONTHS);
+  const points = [0, ...i.businesses];
+  /** live businesses after `m` months (0…36), straight line between year ends */
+  const live = (m: number) => {
+    if (m <= 0) return 0;
+    const y = Math.min(2, Math.floor(m / 12));
+    const t = Math.min(1, (m - y * 12) / 12);
+    return points[y] + (points[y + 1] - points[y]) * t;
+  };
+  const perBookingBase = i.bookingsPerBusiness * i.avgPriceCents * (i.commissionPct / 100); // commission per business per month
+  const payingMonth = perBookingBase * (1 + i.extrasPct / 100);
+  const extrasMonth = perBookingBase * (i.extrasPct / 100);
+  // StyleNow pays the card fee only on its own share: 1.5 % plus its pro-rata part of the 25 ct
+  const feeRate = ((i.cardSharePct ?? 70) / 100) * (CARD_FEE_PCT / 100 + (i.avgPriceCents > 0 ? CARD_FEE_FIXED_CENTS / i.avgPriceCents : 0));
   const years = [0, 1, 2].map((y) => {
-    const start = y === 0 ? 0 : i.businesses[y - 1];
-    const end = i.businesses[y];
-    // paying on average: last year's base all year; the free-year rule keeps this year's newcomers out
-    const paying = start;
-    const extrasOnly = (end + start) / 2 - paying; // newcomers still earn Prime/no-show/voucher income
-    const revenue = Math.round(paying * perBizYear + Math.max(0, extrasOnly) * i.bookingsPerBusiness * 12 * i.avgPriceCents * (i.commissionPct / 100) * (i.extrasPct / 100));
+    let revenue = 0;
+    let gmv = 0;
+    for (let k = 0; k < 12; k++) {
+      const mid = y * 12 + k + 0.5;
+      const all = live(mid);
+      const paying = live(mid - free);
+      revenue += paying * payingMonth + (all - paying) * extrasMonth;
+      gmv += all * i.bookingsPerBusiness * i.avgPriceCents; // everything customers pay through StyleNow — most goes to the businesses
+    }
+    const income = Math.round(revenue);
+    const gross = Math.round(income * (1 - feeRate));
     const costs = i.costsPerYearCents[y];
-    // StyleNow pays the card fee only on its own share: 1.5 % plus its pro-rata part of the 25 ct
-    const feeRate = ((i.cardSharePct ?? 70) / 100) * (CARD_FEE_PCT / 100 + (i.avgPriceCents > 0 ? CARD_FEE_FIXED_CENTS / i.avgPriceCents : 0));
-    const gross = Math.round(revenue * (1 - feeRate));
-    // everything customers pay through StyleNow that year — most of it is paid out to the businesses
-    const gmv = Math.round(((start + end) / 2) * i.bookingsPerBusiness * 12 * i.avgPriceCents);
-    return { year: y + 1, businessesEnd: end, paying, gmvCents: gmv, revenueCents: revenue, grossProfitCents: gross, costsCents: costs, profitCents: gross - costs };
+    return {
+      year: y + 1,
+      businessesEnd: i.businesses[y],
+      paying: Math.round(live((y + 1) * 12 - free)), // paying commission at the end of the year
+      gmvCents: Math.round(gmv),
+      revenueCents: income,
+      grossProfitCents: gross,
+      costsCents: costs,
+      profitCents: gross - costs,
+    };
   });
-  // run-rate at the end of year 3: everyone live a year earlier now pays
-  const runRateCents = Math.round(i.businesses[1] * perBizYear + (i.businesses[2] - i.businesses[1]) * i.bookingsPerBusiness * 12 * i.avgPriceCents * (i.commissionPct / 100) * (i.extrasPct / 100));
-  return { years, runRateCents, valueCents: Math.round(runRateCents * i.multiple), perBusinessYearCents: Math.round(perBizYear) };
+  // run-rate at the end of year 3: twelve times the last month's speed
+  const payingEnd = live(36 - free);
+  const runRateCents = Math.round(12 * (payingEnd * payingMonth + (i.businesses[2] - payingEnd) * extrasMonth));
+  return { years, runRateCents, valueCents: Math.round(runRateCents * i.multiple), perBusinessYearCents: Math.round(12 * payingMonth), freeMonths: free };
 }

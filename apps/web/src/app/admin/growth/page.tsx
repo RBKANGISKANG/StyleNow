@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money } from '@/lib/format';
-import { PLATFORM_COMMISSION_PCT, valuationModel, type GrowthMetrics, type ValuationInput } from '@/core/store';
+import { COMMISSION_FREE_MONTHS, PLATFORM_COMMISSION_PCT, valuationModel, type GrowthMetrics, type ValuationInput } from '@/core/store';
 import { adminKey, adminNeedsKey, apiAdminGrowth } from '@/lib/api';
 
 type Preset = 'low' | 'mid' | 'high';
@@ -177,6 +177,7 @@ export default function GrowthPage() {
           <Num label={t('og_in_price')} value={Math.round(inp.avgPriceCents / 100)} onChange={(n) => setInp((x) => ({ ...x, avgPriceCents: n * 100 }))} suffix="€" />
           <Num label={t('og_in_comm')} value={inp.commissionPct} onChange={(n) => setInp((x) => ({ ...x, commissionPct: n }))} suffix="%" />
           <Num label={t('og_in_extras')} value={inp.extrasPct} onChange={(n) => setInp((x) => ({ ...x, extrasPct: n }))} suffix="%" />
+          <Num label={t('og_in_free')} value={inp.freeMonths ?? COMMISSION_FREE_MONTHS} onChange={(n) => setInp((x) => ({ ...x, freeMonths: Math.min(36, n) }))} />
           <Num label={t('og_in_card')} value={inp.cardSharePct ?? 70} onChange={(n) => setInp((x) => ({ ...x, cardSharePct: Math.min(100, n) }))} suffix="%" />
           <Num label={t('og_in_multiple')} value={inp.multiple} onChange={(n) => setInp((x) => ({ ...x, multiple: n }))} step={0.5} suffix="×" />
         </div>

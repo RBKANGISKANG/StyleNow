@@ -79,14 +79,15 @@ function RevenueTab({ shopId }: { shopId: string }) {
   const exportCsv = async () => {
     const rows = await apiBookingLedger(shopId, range.from, range.to);
     const head = lang === 'de'
-      ? ['Datum', 'Uhrzeit', 'Beleg-Nr.', 'Status', 'Gast', 'Leistungen', 'Mitarbeiter:in', 'Netto EUR', 'USt EUR', 'Brutto EUR', 'Trinkgeld EUR', 'Gebühr EUR', 'Erstattet EUR', 'Zahlungsart']
-      : ['Date', 'Time', 'Reference', 'Status', 'Guest', 'Services', 'Staff', 'Net EUR', 'VAT EUR', 'Gross EUR', 'Tip EUR', 'Fee EUR', 'Refunded EUR', 'Payment'];
+      ? ['Datum', 'Uhrzeit', 'Beleg-Nr.', 'Status', 'Gast', 'Leistungen', 'Mitarbeiter:in', 'Netto EUR', 'USt EUR', 'Brutto EUR', 'Trinkgeld EUR', 'Gebühr EUR', 'Erstattet EUR', 'Zahlungsart', 'Herkunft', 'StyleNow-Anteil EUR']
+      : ['Date', 'Time', 'Reference', 'Status', 'Guest', 'Services', 'Staff', 'Net EUR', 'VAT EUR', 'Gross EUR', 'Tip EUR', 'Fee EUR', 'Refunded EUR', 'Payment', 'Origin', 'StyleNow share EUR'];
     const csv = toCsv([
       head,
       ...rows.map((r) => [
         r.iso, r.time, r.reference, r.status, r.guestName, r.services, r.staffName,
         eurDe(r.netCents), eurDe(r.vatCents), eurDe(r.grossCents), eurDe(r.tipCents),
         eurDe(r.feeCents), eurDe(r.refundedCents), r.paymentLabel,
+        r.origin === 'own' ? (lang === 'de' ? 'Eigene Kundschaft' : 'Own customer') : 'StyleNow', eurDe(r.commissionCents),
       ]),
     ]);
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
