@@ -1,6 +1,6 @@
 // STATIC_EXPORT=1 produces a fully client-side build (GitHub Pages): the API
 // routes are dropped by the deploy workflow and the app runs its engine in
-// the browser — against Supabase when configured, else localStorage.
+// the browser, with localStorage as its only store (a demo).
 const isExport = process.env.STATIC_EXPORT === '1';
 
 /** @type {import('next').NextConfig} */

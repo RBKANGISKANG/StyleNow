@@ -13,7 +13,6 @@
     "@stripe/stripe-js": "^9.16.0",
     "@stylenow/api": "*",
     "@stylenow/shared": "*",
-    "@supabase/supabase-js": "^2.47.0",
     "next": "^16.4.5",
     "nodemailer": "^10.4.0",
     "pg": "^8.23.1",

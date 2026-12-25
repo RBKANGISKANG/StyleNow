@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Three or more seats, one act. Mirrors hold-duo — createGroupHold was
- * previously only ever called from the local/Supabase branch of apiGroupHold,
+ * previously only ever called from the local branch of apiGroupHold,
  * which meant every party booking silently ran against the browser's own
  * seed copy of the store in the default server deployment instead of the
  * server process that actually holds the seat.

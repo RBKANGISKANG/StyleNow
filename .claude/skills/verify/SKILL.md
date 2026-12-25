@@ -20,7 +20,7 @@ Static export — **run from the repo root**, and move the API routes aside
 
 ```bash
 BK=$(mktemp -d) && cp -r apps/web/src/app/api "$BK/" && rm -rf apps/web/src/app/api \
-  && (cd apps/web && STATIC_EXPORT=1 PAGES_BASE_PATH=/StyleNow NEXT_PUBLIC_BACKEND=local npx next build) ; \
+  && (cd apps/web && STATIC_EXPORT=1 PAGES_BASE_PATH=/StyleNow NEXT_PUBLIC_BACKEND=local npx next build --webpack) ; \
   cp -r "$BK/api" apps/web/src/app/
 ```
 

@@ -43,7 +43,7 @@ jobs:
           NEXT_PUBLIC_BACKEND: local
         run: |
           # API routes don't exist in a static export — the client runs the
-          # same engine in-browser (Supabase-backed when configured).
+          # same engine in-browser, with localStorage as its only store.
           rm -rf src/app/api
           npx next build --webpack
 

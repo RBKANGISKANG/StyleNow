@@ -2,8 +2,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 /**
  * The shells bundle the web app's static export (built with no base path),
- * so the full product — including the Supabase backend and the offline
- * localStorage fallback — runs inside the native WebView.
+ * so the demo — the engine in the WebView, localStorage as its only store —
+ * runs inside the native shell. It holds no real customer data.
  *
  * The real long-term mobile app is the React Native client specified in
  * apps/mobile/OFFLINE.md; these shells are the pragmatic store-distribution

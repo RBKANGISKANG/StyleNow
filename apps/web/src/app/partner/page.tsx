@@ -3,8 +3,8 @@
  * Company / shop registration — the four-step onboarding a marketplace
  * actually needs before it can list a business: legal identity, location (or
  * mobile radius), the bookable offer, and payout + policy + consents.
- * Applications land in `shop_applications` (Supabase) / the demo store and
- * mirror the admin-review flow from the OpenAPI contract
+ * Applications go to the server (POST /api/partner/apply) or, in the static
+ * demo, to the browser's own store, and mirror the admin-review flow from the OpenAPI contract
  * (GET /admin/shops/pending → decision).
  */
 import { apiLeadPrefill, apiSalonReferrerName } from '@/lib/api';

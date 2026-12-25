@@ -1,10 +1,10 @@
 /**
  * The real processor, when there is one.
  *
- * StyleNow runs in three shapes: a static export with no server at all, a
- * Next.js server with `/api` routes, and Supabase. Only the middle one can
- * hold a secret key, so Stripe is wired there and the demo checkout stays the
- * fallback everywhere else. Nothing in this module is imported by client code
+ * StyleNow runs in two shapes: a static export with no server at all, and a
+ * Next.js server with `/api` routes. Only the server can hold a secret key,
+ * so Stripe is wired there and the demo checkout stays the fallback in the
+ * static export. Nothing in this module is imported by client code
  * — the secret key must never reach a browser bundle.
  *
  * Configure it by setting STRIPE_SECRET_KEY (and, for the client, the
