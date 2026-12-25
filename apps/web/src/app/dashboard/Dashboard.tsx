@@ -47,6 +47,7 @@ import { ShopCalendar, CALENDAR_SPANS, spanKey } from '@/components/ShopCalendar
 import { AppointmentDialog, type DialogBooking } from '@/components/AppointmentDialog';
 import { Modal } from '@/components/Modal';
 import { Briefing } from '@/components/Briefing';
+import { SetupChecklist } from '@/components/SetupChecklist';
 import { apiRevenueReport } from '@/lib/api';
 import { DayHeadline, NextUpCard, NewRegulars } from '@/components/OperatorToday';
 import { CustomerPicker } from '@/components/CustomerPicker';
@@ -239,6 +240,7 @@ function TodayTab({ shopId }: { shopId: string }) {
         </span>
       </div>
 
+    <SetupChecklist shopId={shopId} />
     <Briefing shopId={shopId} />
 
     {span === 'day' && (

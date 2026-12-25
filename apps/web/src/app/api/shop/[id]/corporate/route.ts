@@ -1,4 +1,4 @@
-import { requireShopAccess } from '@/app/api/_lib/guards';
+import { requireShopAccess, isDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { buyCorporateBatch, corporateBatchesForShop, CORP_MIN_CARDS, CORP_MAX_CARDS, GIFT_MIN_CENTS, GIFT_MAX_CENTS } from '@/core/store';
 import { cleanPayment, errStatus, stripeGuard } from '@/app/api/_lib/guards';
@@ -18,7 +18,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const body = await req.json().catch(() => ({}));
   const count = Number(body.count);
   const amountCents = Number(body.amountCents);
-  if (typeof body.company !== 'string' || !body.company.trim() || typeof body.deviceId !== 'string' || !body.deviceId) {
+  if (typeof body.company !== 'string' || !body.company.trim() || !isDevice(body.deviceId)) {
     return NextResponse.json({ error: 'missing_params' }, { status: 400 });
   }
   if (!Number.isInteger(count) || count < CORP_MIN_CARDS || count > CORP_MAX_CARDS) {

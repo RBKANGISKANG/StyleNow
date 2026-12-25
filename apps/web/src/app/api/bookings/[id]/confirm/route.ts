@@ -33,6 +33,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     body?.payment && METHODS.includes(body.payment.method) && typeof body.payment.label === 'string'
       ? { method: body.payment.method as PaymentMethod, label: String(body.payment.label).slice(0, 40) }
       : undefined;
+  // Without this, a request that simply left the payment out was confirmed
+  // and marked as paid in full. Only a booking with nothing left to pay
+  // (a free stamp reward, a voucher or package that covers it) may skip it.
+  if (!payment && own.booking.quote.totalCents > 0) {
+    return NextResponse.json({ error: 'payment_required' }, { status: 400 });
+  }
   try {
     const b = confirmBooking(params.id, payment);
     return NextResponse.json({ id: b.id, reference: b.reference, status: b.status, paidCents: b.paidCents });

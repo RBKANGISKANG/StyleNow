@@ -1,3 +1,4 @@
+import { customerDevice, isDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { submitShopApplication, applicationsForDevice, shopById } from '@/core/store';
 import { stripeConfigured } from '@/lib/stripe-server';
@@ -8,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
-  if (!body?.deviceId || !body?.data) {
+  if (!isDevice(body?.deviceId) || !body?.data) {
     return NextResponse.json({ error: 'missing_params' }, { status: 400 });
   }
   // The salon is connected to whoever proves it: the login, else this browser.
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   if (!deviceId) return NextResponse.json({ error: 'missing_device' }, { status: 400 });
   return NextResponse.json({ applications: applicationsForDevice(deviceId) });
 }

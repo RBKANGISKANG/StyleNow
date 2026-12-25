@@ -1,4 +1,4 @@
-import { requireShopAccess } from '@/app/api/_lib/guards';
+import { requireShopAccess, isDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { buyGiftCard, giftCardsForShop, sellGiftCardAtCounter, GIFT_MIN_CENTS, GIFT_MAX_CENTS } from '@/core/store';
 import { badRequest, cleanPayment, isStr, stripeGuard } from '@/app/api/_lib/guards';
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!Number.isInteger(amountCents) || amountCents < GIFT_MIN_CENTS || amountCents > GIFT_MAX_CENTS) {
     return NextResponse.json({ error: 'bad_amount' }, { status: 400 });
   }
-  if (typeof body.deviceId !== 'string' || !body.deviceId) {
+  if (!isDevice(body.deviceId)) {
     return NextResponse.json({ error: 'bad_request' }, { status: 400 });
   }
   const blocked = stripeGuard(body.payment);

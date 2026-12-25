@@ -8,13 +8,30 @@ import { Footer } from '@/components/Footer';
 import { ServiceWorker } from '@/components/ServiceWorker';
 import { NativePushTaps } from '@/components/PushSettings';
 import { RefCapture } from '@/components/RefCapture';
+import { METADATA_BASE, OG_IMAGE, SITE_NAME } from '@/lib/seo';
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
+const TITLE = 'StyleNow — beauty, booked in a minute';
+const DESCRIPTION = 'Salons, barbers, nails & brows near you. Live availability, fair prices, instant booking.';
+
 export const metadata: Metadata = {
-  title: 'StyleNow — beauty, booked in a minute',
-  description:
-    'Salons, barbers, nails & brows near you. Live availability, fair prices, instant booking.',
+  // Site URL + base path: every relative metadata URL below, and in the pages,
+  // resolves from here (canonical links, og:url, og:image).
+  metadataBase: METADATA_BASE,
+  title: TITLE,
+  description: DESCRIPTION,
+  openGraph: {
+    type: 'website',
+    siteName: SITE_NAME,
+    locale: 'en_GB',
+    title: TITLE,
+    description: DESCRIPTION,
+    // './' = the page being rendered, so a page that inherits this block
+    // still reports its own address.
+    url: './',
+    images: [OG_IMAGE],
+  },
   manifest: `${BASE}/manifest.webmanifest`,
   icons: {
     icon: `${BASE}/icons/icon-192.png`,

@@ -14,11 +14,14 @@ import Link from 'next/link';
 import { usePaged, Pager } from '@/components/Pager';
 import { useI18n } from '@/lib/i18n';
 import { money, timeOf, dateOf } from '@/lib/format';
-import { toCsv, eurDe } from '@/lib/csv';
+import { toCsv, eurDe, parseCsv } from '@/lib/csv';
+import { useConfirm } from '@/components/ConfirmDialog';
 import {
   apiToggleVip,
   apiShopCustomers,
   apiSetCustomerNote,
+  apiImportCustomers,
+  apiClearImportedCustomers,
   apiShopReviewsForOwner,
   apiReplyToReview,
   type CustomerRow,
@@ -46,6 +49,21 @@ function CustomersTab({ shopId }: { shopId: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const PER_PAGE = 25;
   const { setToast, toastEl } = useToast();
+  const { ask, dialog } = useConfirm();
+  const importedCount = (rows ?? []).filter((r) => r.imported).length;
+
+  // Bring the customer list along from a spreadsheet or another booking tool.
+  const importFile = async (file: File) => {
+    try {
+      const parsed = parseCsv(await file.text());
+      if (!parsed.length) return setToast('⚠️ ' + t('cim_none'));
+      const r = await apiImportCustomers(shopId, parsed);
+      setToast(r.added + r.updated === 0 ? '⚠️ ' + t('cim_none') : '✅ ' + t('cim_done', { added: r.added, updated: r.updated, skipped: r.skipped }));
+      load();
+    } catch {
+      setToast('⚠️ ' + t('cim_err'));
+    }
+  };
 
   const load = useCallback(() => {
     if (!shopId) return;
@@ -173,7 +191,39 @@ function CustomersTab({ shopId }: { shopId: string }) {
             );
           })()}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 0 8px' }}>
+          <div className="cim-bar" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px' }}>
+            <span className="muted" style={{ fontSize: '0.78rem', flex: '1 1 260px' }}>{t('cim_hint')}</span>
+            <label className="btn btn-soft sm" style={{ cursor: 'pointer' }}>
+              📥 {t('cim_btn')}
+              <input
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void importFile(f);
+                }}
+              />
+            </label>
+            {importedCount > 0 && (
+              <button
+                className="btn btn-soft sm"
+                onClick={() =>
+                  ask({
+                    title: t('cim_clear'),
+                    body: t('cim_clear_q', { n: importedCount }),
+                    confirmLabel: t('cim_clear'),
+                    run: async () => {
+                      await apiClearImportedCustomers(shopId);
+                      load();
+                    },
+                  })
+                }
+              >
+                🗑 {t('cim_clear')}
+              </button>
+            )}
             <button
               className="btn btn-soft sm"
               onClick={() => {
@@ -237,6 +287,7 @@ function CustomersTab({ shopId }: { shopId: string }) {
                                 {c.vip ? '⭐' : '☆'}
                               </button>
                               {c.vip && <span className="cus-tag regular">{t('vip_tag')}</span>}
+                              {c.imported && <span className="cus-tag">📥 {t('cim_badge')}</span>}
                               {c.visits >= 5 && <span className="cus-tag regular">★ {t('cus_regular')}</span>}
                               {c.noShows > 0 && <span className="cus-tag risk">⚠ {c.noShows} {t('cus_noshow')}</span>}
                               {c.favouriteService && (
@@ -327,6 +378,7 @@ function CustomersTab({ shopId }: { shopId: string }) {
 
       <ReviewsPanel shopId={shopId} onChanged={setToast} />
       {toastEl}
+      {dialog}
     </>
   );
 }

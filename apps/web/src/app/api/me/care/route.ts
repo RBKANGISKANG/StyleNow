@@ -7,7 +7,7 @@ import {
   setAllergies,
   setBirthday,
 } from '@/core/store';
-import { badRequest, fail, isDevice, isStr } from '@/app/api/_lib/guards';
+import { badRequest, fail, isDevice, isStr, customerDevice } from '@/app/api/_lib/guards';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
  * GET ?shopId= also answers whether the patch test for that shop is valid.
  */
 export async function GET(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   if (!deviceId) return NextResponse.json({ error: 'missing_device' }, { status: 400 });
   const shopId = req.nextUrl.searchParams.get('shopId');
   return NextResponse.json({

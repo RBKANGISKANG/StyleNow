@@ -26,7 +26,7 @@ export function cleanPayment(payment: unknown): { method: PaymentMethod; label: 
 
 /** The booking if `deviceId` owns it, else the error response to return. */
 export function ownBooking(id: string, deviceId: unknown): { booking: Booking } | { error: NextResponse } {
-  if (typeof deviceId !== 'string' || !deviceId) {
+  if (!isDevice(deviceId)) {
     return { error: NextResponse.json({ error: 'bad_request' }, { status: 400 }) };
   }
   const booking = getBooking(id);
@@ -53,7 +53,15 @@ export function fail(e: unknown): NextResponse {
 }
 
 export const isStr = (v: unknown): v is string => typeof v === 'string';
-export const isDevice = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+/**
+ * A customer's device id as it may arrive from the internet. Ids with a colon
+ * are the engine's internal identities (`shop:<id>` for bookings a business
+ * enters itself, `demo:<id>` for seeded history) and are never accepted from
+ * a request — otherwise anyone could read or cancel a business's walk-ins.
+ */
+export const isDevice = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 120 && !v.includes(':');
+/** The `deviceId` query parameter, or null when it is missing or reserved. */
+export const customerDevice = (v: string | null | undefined): string | null => (isDevice(v) ? v : null);
 
 /**
  * Platform-admin gate: the `x-admin-key` header must equal STYLENOW_ADMIN_KEY.

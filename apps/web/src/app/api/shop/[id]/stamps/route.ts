@@ -1,4 +1,4 @@
-import { requireShopAccess } from '@/app/api/_lib/guards';
+import { requireShopAccess, customerDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { setStampSettings, stampStatus } from '@/core/store';
 import { badRequest, isDevice } from '@/app/api/_lib/guards';
@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 /** This device's Stempelkarte at the shop. */
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   if (!isDevice(deviceId)) return badRequest();
   return NextResponse.json({ status: stampStatus(params.id, deviceId) });
 }

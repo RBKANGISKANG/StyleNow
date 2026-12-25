@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { customerLevel, customerRecap, eraseMyData, exportMyData, lastMinuteDeals, myReferralCode, rebookCadence } from '@/core/store';
-import { badRequest, fail, isDevice } from '@/app/api/_lib/guards';
+import { badRequest, fail, isDevice, customerDevice } from '@/app/api/_lib/guards';
 
 export const dynamic = 'force-dynamic';
 
 /** This device's derived views, picked with ?view= — answers are { data }. */
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
-  const deviceId = q.get('deviceId');
+  const deviceId = customerDevice(q.get('deviceId'));
   if (!isDevice(deviceId)) return badRequest();
   try {
     switch (q.get('view')) {
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
 
 /** Erase this device's personal data from the server's engine. */
 export async function DELETE(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   if (!isDevice(deviceId)) return badRequest();
   return NextResponse.json({ erased: eraseMyData(deviceId) });
 }

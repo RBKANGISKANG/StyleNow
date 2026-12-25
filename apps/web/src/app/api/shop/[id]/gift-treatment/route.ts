@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { giftTreatment } from '@/core/store';
-import { cleanPayment, errStatus, stripeGuard } from '@/app/api/_lib/guards';
+import { cleanPayment, errStatus, stripeGuard, isDevice } from '@/app/api/_lib/guards';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const body = await req.json().catch(() => ({}));
-  if (typeof body.serviceId !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId) {
+  if (typeof body.serviceId !== 'string' || !isDevice(body.deviceId)) {
     return NextResponse.json({ error: 'bad_request' }, { status: 400 });
   }
   const blocked = stripeGuard(body.payment);

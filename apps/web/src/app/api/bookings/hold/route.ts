@@ -1,3 +1,4 @@
+import { isDevice } from '@/app/api/_lib/guards';
 import { sessionAccount } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { createHold, SlotTaken } from '@/core/store';
@@ -10,7 +11,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'idempotency_key_required' }, { status: 400 });
   }
   const body = await req.json().catch(() => null);
-  if (!body?.shopId || !body?.serviceIds?.length || !body?.startsAt || !body?.deviceId) {
+  if (!body?.shopId || !body?.serviceIds?.length || !body?.startsAt || !isDevice(body?.deviceId)) {
     return NextResponse.json({ error: 'missing_params' }, { status: 400 });
   }
   try {

@@ -111,6 +111,14 @@ export interface Booking {
   referredBy?: string;
   /** Where the guest came from: the salon's own link/QR (no commission) or StyleNow's marketplace. */
   source?: 'salon_link' | 'marketplace';
+  /**
+   * The commission rate agreed when the booking was made (0 for own customers
+   * and in the free months). Frozen here so that moving the appointment to
+   * another date can never change what the visit costs the business.
+   */
+  commissionPct?: number;
+  /** stamped when the booking was confirmed — tells a real booking from an abandoned checkout */
+  confirmedAt?: number;
   /** Set once at completion: what StyleNow earns on this visit and how it is collected. */
   commission?: { shareCents: number; fromOnlineCents: number; owedCents: number };
   /** money actually returned to the customer after a cancellation */
@@ -525,6 +533,7 @@ interface State {
   absences: Map<string, Absence[]>; // staffId → holiday / sick / training
   closures: Map<string, ShopClosure[]>; // shopId → days the whole shop is shut
   customerNotes: Map<string, string>; // `${shopId}:${customerKey}` → private note
+  importedCustomers: Map<string, ImportedCustomer[]>; // shopId → the customer list a business brought along
   messages: Map<string, Message[]>; // `${shopId}:${customerKey}` → the conversation
   billing: Map<string, BillingProfile>; // shopId → what its receipts must say
   giftCards: Map<string, GiftCard>; // code → the card (balance lives here)
@@ -631,6 +640,7 @@ const state: State =
     absences: new Map(),
     closures: new Map(),
     customerNotes: new Map(),
+    importedCustomers: new Map(),
     messages: new Map(),
     billing: new Map(),
     giftCards: new Map(),
@@ -760,6 +770,7 @@ function persist(): boolean {
         absences: [...state.absences.entries()],
         closures: [...state.closures.entries()],
         customerNotes: [...state.customerNotes.entries()],
+        importedCustomers: [...state.importedCustomers.entries()],
         messages: [...state.messages.entries()],
         billing: [...state.billing.entries()],
         giftCards: [...state.giftCards.entries()],
@@ -847,6 +858,7 @@ function restoreSnapshot(raw: string | null): void {
         absences?: Array<[string, Absence[]]>;
         closures?: Array<[string, ShopClosure[]]>;
         customerNotes?: Array<[string, string]>;
+        importedCustomers?: Array<[string, ImportedCustomer[]]>;
         messages?: Array<[string, Message[]]>;
         billing?: Array<[string, BillingProfile]>;
         giftCards?: Array<[string, GiftCard]>;
@@ -922,6 +934,7 @@ function restoreSnapshot(raw: string | null): void {
       state.absences = new Map(d.absences ?? []);
       state.closures = new Map(d.closures ?? []);
       state.customerNotes = new Map(d.customerNotes ?? []);
+      state.importedCustomers = new Map(d.importedCustomers ?? []);
       state.messages = new Map(d.messages ?? []);
       state.billing = new Map(d.billing ?? []);
       state.giftCards = new Map(d.giftCards ?? []);
@@ -3645,7 +3658,7 @@ export function createHold(input: HoldInput): HoldResult {
     paidCents: 0,
     guestName: input.guestName,
     guestPhone: input.guestPhone?.trim() || undefined,
-    source: resolveBookingSource(input),
+    ...frozenCommissionTerms(input),
     referredBy: input.referralCode && referralUsable(input.referralCode, input.deviceId) ? state.referralCodes.get(input.referralCode.trim().toUpperCase()) : undefined,
     guestEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.guestEmail?.trim() ?? '') ? input.guestEmail!.trim().slice(0, 120) : undefined,
     guestNote: input.guestNote?.trim() || undefined,
@@ -3780,6 +3793,8 @@ export function createDuoHold(
       ...input,
       staffId: partnerId,
       guestName: friendName.trim() || 'Guest',
+      // one booking, one customer relationship: the friend's seat is priced like the organizer's
+      source: state.bookings.get(first.bookingId)?.source,
       guestPhone: undefined,
       guestNote: undefined,
       voucherCode: undefined,
@@ -3833,6 +3848,7 @@ export function confirmBooking(id: string, payment?: { method: PaymentMethod; la
     if (!card || card.balanceCents < b.giftCents) throw new Error('gift_insufficient');
   }
   b.status = 'confirmed';
+  b.confirmedAt = Date.now();
   b.holdExpiresAt = null;
   b.paidCents = atSalon ? 0 : b.quote.depositCents > 0 ? b.quote.depositCents : b.quote.totalCents;
   if (payment) b.payment = payment;
@@ -4170,6 +4186,8 @@ export function bookSeries(
         staffId: b.staffId,
         startsAt: target,
         deviceId,
+        // a standing appointment is the same customer relationship as the booking it repeats
+        source: isOwnBooking(b) ? 'salon_link' : undefined,
         guestName: b.guestName,
         guestPhone: b.guestPhone,
         guestNote: b.guestNote,
@@ -5069,6 +5087,8 @@ export interface CustomerRow {
   /** private note the shop keeps about them */
   shopNote: string;
   averageRating: number | null;
+  /** from the business's imported list, no booking here yet */
+  imported?: boolean;
 }
 
 /**
@@ -5155,6 +5175,28 @@ export const customersForShop = memoByShop(function customersForShopUncached(sho
       shopNote: state.customerNotes.get(`${shopId}:${key}`) ?? '',
       averageRating: ratings.length ? Math.round((ratings.reduce((a, r) => a + r, 0) / ratings.length) * 10) / 10 : null,
     });
+  }
+
+  // Customers the business brought along and who have not booked here yet.
+  const imported = state.importedCustomers.get(shopId) ?? [];
+  if (imported.length) {
+    const tails = new Set<string>();
+    const mails = new Set<string>();
+    for (const b of state.bookings.values()) {
+      if (b.shopId !== shopId) continue;
+      const t = phoneTail(b.guestPhone);
+      if (t) tails.add(t);
+      if (b.guestEmail) mails.add(b.guestEmail.toLowerCase());
+    }
+    for (const c of imported) {
+      const t = phoneTail(c.phone);
+      if ((t && tails.has(t)) || (c.email && mails.has(c.email))) continue; // already in the list through a booking
+      const key = `i:${t || c.email}`;
+      rows.push({
+        key, name: c.name, phone: c.phone, visits: 0, spentCents: 0, firstVisit: null, lastVisit: null, nextVisit: null, noShows: 0, cancellations: 0,
+        vip: (state.vips.get(shopId) ?? []).includes(key), favouriteService: null, customerNotes: [], shopNote: state.customerNotes.get(`${shopId}:${key}`) ?? '', averageRating: null, imported: true,
+      });
+    }
   }
 
   return rows.sort((a, b) => (b.lastVisit ?? b.nextVisit ?? 0) - (a.lastVisit ?? a.nextVisit ?? 0));
@@ -6691,21 +6733,30 @@ export function setOwnCustomersFree(on: boolean): void {
   persist();
 }
 
+/** Typed in by the business itself (walk-in, phone): the internal identity of exactly this business. */
+function isShopEntry(b: { deviceId?: string; shopId?: string }): boolean {
+  return Boolean(b.deviceId) && b.deviceId === `shop:${b.shopId}`;
+}
+
 /** The business's own booking: its link/QR, or typed in by the business itself (walk-in, phone). */
-export function isOwnBooking(b: Pick<Booking, 'source' | 'deviceId'>): boolean {
-  return b.source === 'salon_link' || (b.deviceId ?? '').startsWith('shop:');
+export function isOwnBooking(b: Pick<Booking, 'source' | 'deviceId' | 'shopId'>): boolean {
+  return b.source === 'salon_link' || isShopEntry(b);
 }
 
 /** Phone numbers compare on their last nine digits, so +49 170… and 0170… are the same person. */
 function phoneTail(p?: string): string {
   const d = (p ?? '').replace(/\D/g, '');
-  return d.length >= 7 ? d.slice(-9) : '';
+  if (d.length < 7) return '';
+  const tail = d.slice(-9);
+  // Placeholders typed to get past a form ("0000000", "123456789") identify nobody.
+  if (/^(\d)\1+$/.test(tail) || '01234567890123456789'.includes(tail) || '98765432109876543210'.includes(tail)) return '';
+  return tail;
 }
 
 /** A booking that was really made: confirmed at some point, not an abandoned checkout. */
 function wasReallyBooked(b: Booking): boolean {
   if (b.status === 'confirmed' || b.status === 'completed' || b.status === 'no_show') return true;
-  return (b.status === 'cancelled_by_customer' || b.status === 'cancelled_by_shop') && Boolean(b.payment || b.deviceId.startsWith('shop:'));
+  return (b.status === 'cancelled_by_customer' || b.status === 'cancelled_by_shop') && Boolean(b.confirmedAt || b.payment || b.deviceId.startsWith('shop:'));
 }
 
 /**
@@ -6727,7 +6778,105 @@ export function customerBroughtBy(shopId: string, who: { deviceId: string; phone
     if (!same) continue;
     if (!first || b.createdAt < first.createdAt) first = b;
   }
+  // The list a business brought along counts like a first booking made on the day of the import.
+  for (const c of state.importedCustomers.get(shopId) ?? []) {
+    // each contact detail counts from the day IT was imported
+    const since = Math.min(phone && phoneTail(c.phone) === phone ? (c.phoneAt ?? c.at) : Infinity, email && c.email === email ? (c.emailAt ?? c.at) : Infinity);
+    if (since !== Infinity && (!first || since <= first.createdAt)) return 'business';
+  }
   return first ? (isOwnBooking(first) ? 'business' : 'stylenow') : null;
+}
+
+// ---- bringing your customers along: CSV import ------------------------------------
+
+export interface ImportedCustomer {
+  name: string;
+  phone: string;
+  email: string;
+  /** when the business imported them — decides "who had this customer first" */
+  at: number;
+  /** when the phone / email was added, if later than `at`: a contact detail filled in afterwards must not be backdated */
+  phoneAt?: number;
+  emailAt?: number;
+}
+/** Enough for any single business; keeps a pasted phone book from becoming a way around commission. */
+export const IMPORT_CUSTOMERS_MAX = 5000;
+
+/** One row from a spreadsheet, whatever its column names (English or German), or null if unusable. */
+function cleanImportedCustomer(raw: unknown, now: number): ImportedCustomer | null {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const get = (...names: string[]) => {
+    for (const [k, v] of Object.entries(r)) {
+      const key = k.trim().toLowerCase().replace(/[\s_.\-]+/g, '');
+      if (names.includes(key) && typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+  const name = (get('name', 'fullname', 'kunde', 'kundin', 'kundenname', 'customer', 'client') || `${get('firstname', 'vorname', 'first')} ${get('lastname', 'nachname', 'surname', 'last')}`.trim()).slice(0, 80);
+  const phoneRaw = get('phone', 'phonenumber', 'telefon', 'telefonnummer', 'tel', 'mobile', 'mobil', 'mobilnummer', 'mobiltelefon', 'handy', 'handynummer', 'cell');
+  const phone = phoneTail(phoneRaw) ? phoneRaw.replace(/[^\d+ ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+  const mail = get('email', 'emailadresse', 'emailaddress', 'mail').toLowerCase();
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail.slice(0, 120) : '';
+  if (!name || (!phone && !email)) return null;
+  const at = typeof r.at === 'number' && r.at > 0 && r.at <= now ? r.at : now;
+  return { name, phone, email, at };
+}
+
+/**
+ * Import a business's existing customers (from a spreadsheet or another
+ * booking tool). A row needs a name and a phone number or an email address.
+ * The same person is never added twice; importing again updates the name and
+ * fills in a missing phone or email, but keeps the original import date.
+ */
+export function importCustomers(shopId: string, rows: unknown[]): { added: number; updated: number; skipped: number; total: number } {
+  if (!shopById(shopId)) throw new Error('shop_not_found');
+  if (!Array.isArray(rows)) throw new Error('bad_rows');
+  const now = Date.now();
+  const list = [...(state.importedCustomers.get(shopId) ?? [])];
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  for (const raw of rows.slice(0, IMPORT_CUSTOMERS_MAX * 2)) {
+    const c = cleanImportedCustomer({ ...(raw as object), at: undefined }, now);
+    if (!c) {
+      skipped++;
+      continue;
+    }
+    const tail = phoneTail(c.phone);
+    const at = list.findIndex((x) => (tail && phoneTail(x.phone) === tail) || (c.email && x.email === c.email));
+    if (at >= 0) {
+      const old = list[at];
+      list[at] = {
+        ...old,
+        name: c.name,
+        phone: old.phone || c.phone,
+        email: old.email || c.email,
+        // a detail added today counts from today, not from the day the row was first imported
+        ...(!old.phone && c.phone ? { phoneAt: now } : {}),
+        ...(!old.email && c.email ? { emailAt: now } : {}),
+      };
+      updated++;
+    } else if (list.length >= IMPORT_CUSTOMERS_MAX) {
+      skipped++;
+    } else {
+      list.push(c);
+      added++;
+    }
+  }
+  skipped += Math.max(0, rows.length - IMPORT_CUSTOMERS_MAX * 2);
+  if (list.length) state.importedCustomers.set(shopId, list);
+  persist();
+  return { added, updated, skipped, total: list.length };
+}
+
+export function importedCustomerCount(shopId: string): number {
+  return state.importedCustomers.get(shopId)?.length ?? 0;
+}
+
+/** Throw the imported list away again (customers who already booked keep their bookings). */
+export function clearImportedCustomers(shopId: string): void {
+  state.importedCustomers.delete(shopId);
+  persist();
 }
 
 /**
@@ -6737,9 +6886,16 @@ export function customerBroughtBy(shopId: string, who: { deviceId: string; phone
  * on — when the guest is already that business's own customer.
  */
 function resolveBookingSource(input: { shopId: string; deviceId: string; source?: 'salon_link' | 'marketplace'; guestPhone?: string; guestEmail?: string }): 'salon_link' | 'marketplace' {
-  if (input.source === 'salon_link' || input.deviceId.startsWith('shop:')) return 'salon_link';
+  if (input.source === 'salon_link' || isShopEntry(input)) return 'salon_link';
   if (state.platform.ownCustomersFree && customerBroughtBy(input.shopId, { deviceId: input.deviceId, phone: input.guestPhone, email: input.guestEmail }) === 'business') return 'salon_link';
   return 'marketplace';
+}
+
+/** Whose customer, and at what rate — both decided once, when the booking is made. */
+function frozenCommissionTerms(input: { shopId: string; deviceId: string; startsAt: number; source?: 'salon_link' | 'marketplace'; guestPhone?: string; guestEmail?: string }): { source: 'salon_link' | 'marketplace'; commissionPct: number } {
+  const source = resolveBookingSource(input);
+  const iso = new Date(input.startsAt).toISOString().slice(0, 10);
+  return { source, commissionPct: source === 'salon_link' ? 0 : commissionPctOn(input.shopId, iso) };
 }
 
 export const PLATFORM_COMMISSION_PCT = 12;
@@ -7294,11 +7450,17 @@ export function exportMyData(deviceId: string): Record<string, unknown> {
 export function eraseMyData(deviceId: string): number {
   const keys = new Set<string>([`d:${deviceId}`]);
   let touched = 0;
+  const gone = { tails: new Set<string>(), mails: new Set<string>(), shops: new Set<string>() };
   for (const b of state.bookings.values()) {
     if (b.deviceId !== deviceId) continue;
     keys.add(customerKeyOf(b));
+    // the same person on a business's imported list goes too
+    gone.shops.add(b.shopId);
+    if (phoneTail(b.guestPhone)) gone.tails.add(phoneTail(b.guestPhone));
+    if (b.guestEmail) gone.mails.add(b.guestEmail.toLowerCase());
     b.guestName = '—';
     delete b.guestPhone;
+    delete b.guestEmail; // an address identifies a person as surely as a number does
     delete b.guestNote;
     delete b.customerMemo;
     if (b.review) b.review.text = '';
@@ -7318,6 +7480,10 @@ export function eraseMyData(deviceId: string): number {
     const key = k.slice(k.indexOf(':') + 1);
     if (!keys.has(key)) continue;
     for (const m of thread) if (m.from === 'customer') m.text = '—';
+  }
+  for (const shopId of gone.shops) {
+    const list = state.importedCustomers.get(shopId);
+    if (list) state.importedCustomers.set(shopId, list.filter((c) => !(gone.tails.has(phoneTail(c.phone)) || (c.email && gone.mails.has(c.email)))));
   }
   for (const [id, w] of state.waitlist) if (w.deviceId === deviceId) state.waitlist.delete(id);
   for (const [id, w] of state.watches) if (w.deviceId === deviceId) state.watches.delete(id);
@@ -8627,6 +8793,7 @@ export function createGroupHold(input: HoldInput, friendNames: string[]): HoldRe
         ...input,
         staffId: partnerId,
         guestName: extra[i],
+        source: state.bookings.get(results[0].bookingId)?.source,
         guestPhone: undefined,
         guestNote: undefined,
         voucherCode: undefined,
@@ -9134,7 +9301,8 @@ export function platformShareCents(b: Booking): number {
   const prime = Math.min(b.quote.primeCents ?? 0, b.quote.totalCents);
   const normal = b.quote.totalCents - prime;
   const iso = new Date(b.startsAt).toISOString().slice(0, 10);
-  const pct = isOwnBooking(b) ? 0 : commissionPctOn(b.shopId, iso);
+  // Bookings made before the rate was frozen on them fall back to their visit date.
+  const pct = isOwnBooking(b) ? 0 : (b.commissionPct ?? commissionPctOn(b.shopId, iso));
   // The salon always keeps half of the full Prime price; a level discount
   // comes out of StyleNow's half only.
   const list = b.quote.primeListCents ?? prime;
@@ -9161,7 +9329,8 @@ export function computeSalonPayout(b: Booking): Omit<SalonPayout, 'status' | 'at
   const voucher = voucherPaidOnline(b.voucherCode) ? b.giftCents ?? 0 : 0;
   const received = card + voucher;
   if (received <= 0) return { cents: 0, platformCents: 0, receivedCents: 0 };
-  const platformCents = Math.min(received, platformShareCents(b));
+  // Once the visit is completed the share is fixed; a held payout released later must not be re-priced.
+  const platformCents = Math.min(received, b.commission?.shareCents ?? platformShareCents(b));
   const salonGross = received - platformCents;
   // Stripe keeps its fee on the full charge, even after a partial refund.
   const fee = cardFeeCents(b.stripe?.chargedCents ?? 0);
@@ -10063,7 +10232,7 @@ export function valuationModel(i: ValuationInput) {
     for (let k = 0; k < 12; k++) {
       const mid = y * 12 + k + 0.5;
       const all = live(mid);
-      const paying = live(mid - free);
+      const paying = Math.min(all, live(mid - free)); // a shrinking plan cannot have more paying than live
       revenue += paying * payingMonth + (all - paying) * extrasMonth;
       gmv += all * i.bookingsPerBusiness * i.avgPriceCents; // everything customers pay through StyleNow — most goes to the businesses
     }
@@ -10073,7 +10242,7 @@ export function valuationModel(i: ValuationInput) {
     return {
       year: y + 1,
       businessesEnd: i.businesses[y],
-      paying: Math.round(live((y + 1) * 12 - free)), // paying commission at the end of the year
+      paying: Math.round(Math.min(i.businesses[y], live((y + 1) * 12 - free))), // paying commission at the end of the year
       gmvCents: Math.round(gmv),
       revenueCents: income,
       grossProfitCents: gross,
@@ -10082,7 +10251,40 @@ export function valuationModel(i: ValuationInput) {
     };
   });
   // run-rate at the end of year 3: twelve times the last month's speed
-  const payingEnd = live(36 - free);
+  const payingEnd = Math.min(i.businesses[2], live(36 - free));
   const runRateCents = Math.round(12 * (payingEnd * payingMonth + (i.businesses[2] - payingEnd) * extrasMonth));
   return { years, runRateCents, valueCents: Math.round(runRateCents * i.multiple), perBusinessYearCents: Math.round(12 * payingMonth), freeMonths: free };
+}
+
+// ---- getting started: a business's setup progress, derived from what it has really done ----
+
+export type SetupStepId = 'logo' | 'photos' | 'payout' | 'link' | 'customers' | 'notify' | 'first_visit' | 'invite';
+export interface SetupProgress {
+  steps: Array<{ id: SetupStepId; done: boolean }>;
+  done: number;
+  total: number;
+}
+
+export function setupProgress(shopId: string): SetupProgress {
+  if (!shopById(shopId)) return { steps: [], done: 0, total: 0 };
+  let viaOwnLink = false;
+  let completed = false;
+  const people = new Set<string>();
+  for (const b of state.bookings.values()) {
+    if (b.shopId !== shopId || !wasReallyBooked(b)) continue;
+    if (b.source === 'salon_link' && !b.deviceId.startsWith('shop:')) viaOwnLink = true;
+    if (b.status === 'completed') completed = true;
+    people.add(customerKeyOf(b));
+  }
+  const steps: SetupProgress['steps'] = [
+    { id: 'logo', done: state.shopLogos.has(shopId) },
+    { id: 'photos', done: (state.shopPhotos.get(shopId)?.length ?? 0) > 0 },
+    { id: 'payout', done: state.payoutAccounts.get(shopId)?.payoutsEnabled === true },
+    { id: 'link', done: viaOwnLink },
+    { id: 'customers', done: importedCustomerCount(shopId) > 0 || people.size >= 10 },
+    { id: 'notify', done: hasPushFor(shopNotifyKeys(shopId)) },
+    { id: 'first_visit', done: completed },
+    { id: 'invite', done: state.salonReferrals.some((r) => r.referrerShopId === shopId) },
+  ];
+  return { steps, done: steps.filter((x) => x.done).length, total: steps.length };
 }

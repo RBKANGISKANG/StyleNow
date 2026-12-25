@@ -1,3 +1,4 @@
+import { customerDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { addRefPhoto, removeRefPhoto } from '@/core/store';
 
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
 export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
-  const deviceId = req.nextUrl.searchParams.get('deviceId') ?? '';
+  const deviceId = (customerDevice(req.nextUrl.searchParams.get('deviceId')) ?? '');
   const photoId = req.nextUrl.searchParams.get('photoId') ?? '';
   if (!deviceId || !photoId) return NextResponse.json({ error: 'bad_request' }, { status: 400 });
   try {

@@ -2897,4 +2897,191 @@ if (walkInShop()) {
   assert.equal(platformSettings().requireApproval, false, 'the other switch is untouched');
 }
 
+// ---- bringing customers along: the imported list counts as "the business had them first" ----
+{
+  const { importCustomers, importedCustomerCount, clearImportedCustomers, customerBroughtBy, customersForShop, exportShopConfig, eraseMyData, IMPORT_CUSTOMERS_MAX } = storeAll;
+  const shop = allShops()[1];
+  const svc = effectiveServices(shop.id)[0];
+  let day = 3;
+  const book = (device: string, extra: Record<string, unknown> = {}) => {
+    for (; day <= 90; day++) {
+      const sl = availability(shop.id, [svc.id], addDays(todayIso(), day), device).slots[0];
+      if (!sl) continue;
+      day++;
+      const h = createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: sl.start, deviceId: device, guestName: 'Imp', idempotencyKey: `imp-${device}-${day}`, ...extra });
+      return confirmBooking(h.bookingId, { method: 'card', label: 'x' });
+    }
+    throw new Error('no slot');
+  };
+  assert.throws(() => importCustomers('no-such-shop', []), /shop_not_found/);
+  // Frieda found the business on StyleNow BEFORE any import: she stays a StyleNow customer.
+  const f1 = book('dev-imp-frieda', { guestPhone: '+49 151 2000 111' });
+  assert.equal(f1.source, 'marketplace');
+  f1.createdAt -= 60_000; // fixture surgery: she booked a minute before the import, not in the same millisecond
+
+  const r = importCustomers(shop.id, [
+    { Name: 'Gerda Alt', Telefon: '0151 / 3000-222', 'E-Mail': 'Gerda@Example.com' }, // German headers, messy phone
+    { Vorname: 'Hans', Nachname: 'Neu', Mobil: '+49 151 3000 333' }, // first + last name
+    { name: 'Ina Mail', email: 'ina@example.com' }, // email only
+    { name: 'Frieda Früh', phone: '0151 2000111' }, // already a StyleNow customer here
+    { name: 'No Contact' }, // unusable
+    { phone: '0151 9999999' }, // no name
+    { name: 'Bad Mail', email: 'not-an-address' },
+  ]);
+  assert.deepEqual(r, { added: 4, updated: 0, skipped: 3, total: 4 }, 'a row needs a name and a phone or an email');
+  assert.equal(importedCustomerCount(shop.id), 4);
+  const again = importCustomers(shop.id, [{ name: 'Gerda Alt-Neu', phone: '+49 151 3000222' }, { name: 'Ina Mail', phone: '0151 3000 444', email: 'INA@example.com' }]);
+  assert.deepEqual(again, { added: 0, updated: 2, skipped: 0, total: 4 }, 'the same person is never added twice');
+
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-imp-gerda', phone: '+49 151 3000 222' }), 'business', 'on the list = the business had them first');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-x', email: 'ina@example.com' }), 'business');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-x', phone: '0151 3000444' }), 'business', 'a phone filled in later counts as well');
+  assert.equal(customerBroughtBy(allShops()[0].id, { deviceId: 'dev-x', phone: '+49 151 3000 222' }), null, 'one business\'s list says nothing about another');
+  assert.equal(book('dev-imp-gerda', { guestPhone: '0151 3000222' }).source, 'salon_link', 'an imported customer books in the app: commission-free');
+  assert.equal(book('dev-imp-hans', { guestPhone: '0151 3000333' }).source, 'salon_link');
+  assert.equal(book('dev-imp-nobody', { guestPhone: '0151 7000777' }).source, 'marketplace', 'not on the list: a StyleNow booking');
+  assert.equal(book('dev-imp-frieda', { guestPhone: '0151 2000111' }).source, 'marketplace', 'importing someone AFTER StyleNow brought them changes nothing');
+
+  // The customer list shows who has not booked yet, without doubling those who have.
+  const list = customersForShop(shop.id);
+  assert.ok(list.some((c) => c.imported && c.name === 'Ina Mail' && c.visits === 0), 'imported, no booking yet');
+  assert.equal(list.filter((c) => c.name.startsWith('Gerda') || c.phone.replace(/\D/g, '').endsWith('513000222')).length, 1, 'someone who booked appears once');
+
+  // Personal data stays out of the shop document that devices sync.
+  assert.ok(!('importedCustomers' in exportShopConfig(shop.id)), 'the imported list is never part of the synced shop config');
+  assert.ok(IMPORT_CUSTOMERS_MAX >= 1000);
+
+  // No backdating: a contact detail added by a later import counts from that later day.
+  importCustomers(shop.id, [{ name: 'Platzhalter', email: 'slot1@example.com' }]);
+  const zoe = book('dev-imp-zoe', { guestPhone: '0151 6000 666' });
+  assert.equal(zoe.source, 'marketplace', 'StyleNow brought Zoe');
+  zoe.createdAt -= 60_000; // fixture surgery: a minute before the second import
+  importCustomers(shop.id, [{ name: 'Zoe', email: 'slot1@example.com', phone: '0151 6000 666' }]);
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-imp-zoe', phone: '0151 6000666' }), 'stylenow', 'filling her number into an old row does not claim her');
+  assert.equal(book('dev-imp-zoe', { guestPhone: '0151 6000 666' }).source, 'marketplace');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-q', email: 'slot1@example.com' }), 'business', 'the detail that WAS on the list from day one still counts');
+
+  // "Delete my data" removes the person from the imported list and their email from old bookings.
+  const g = book('dev-imp-ina', { guestEmail: 'ina@example.com' });
+  eraseMyData('dev-imp-ina');
+  assert.equal(getBooking(g.id)!.guestEmail, undefined, 'the email address is erased with the rest');
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-y', email: 'ina@example.com' }), null, 'and the imported entry is gone');
+
+  clearImportedCustomers(shop.id);
+  assert.equal(importedCustomerCount(shop.id), 0);
+}
+
+// ---- getting started: progress is derived from what really happened ----
+{
+  const { setupProgress, importCustomers, clearImportedCustomers, submitShopApplication, savePushSub, removePushSub } = storeAll;
+  assert.deepEqual(setupProgress('no-such-shop'), { steps: [], done: 0, total: 0 });
+  const app = submitShopApplication('dev-setup', {
+    business: { legalName: 'Setup GmbH', displayName: 'Studio Setup', categories: ['nails'] },
+    locations: [{ mobile: false, street: 'Weg 1', zip: '22041', city: 'Hamburg', district: 'Wandsbek' }],
+    offer: { openingHours: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((d) => [d, { open: '09:00', close: '18:00', closed: d === 7 }])), services: [{ name: 'Gel', priceCents: 3500, durationMin: 45 }], staffCount: 1, languages: ['de'] },
+    payoutAndPolicy: { freeUntilHours: 24, lateFeePercent: 50, noShowFeePercent: 100, depositPercent: 0 },
+    ownerKey: 'owner@setup.test',
+  });
+  const id = app.shopId!;
+  const fresh = setupProgress(id);
+  assert.equal(fresh.total, 8);
+  assert.equal(fresh.done, 0, 'a brand-new business has everything still to do');
+  const done = (step: string) => setupProgress(id).steps.find((x) => x.id === step)!.done;
+  importCustomers(id, [{ name: 'Erste Kundin', phone: '0151 4000 111' }]);
+  assert.ok(done('customers'), 'importing the customer list ticks that step');
+  clearImportedCustomers(id);
+  assert.ok(!done('customers'), 'and it is derived: removing the list unticks it');
+  savePushSub({ id: 'https://push.example/setup', kind: 'web', keys: { p256dh: 'k', auth: 'a' }, owners: ['owner@setup.test'] });
+  assert.ok(done('notify'), 'notifications on a device of the owner');
+  removePushSub('https://push.example/setup');
+  // a booking through the business's own link, then completed
+  const svc = effectiveServices(id)[0];
+  let slotAt = 0;
+  for (let d = 1; d <= 30 && !slotAt; d++) slotAt = availability(id, [svc.id], addDays(todayIso(), d), 'dev-setup-guest').slots[0]?.start ?? 0;
+  assert.ok(slotAt, 'fixture needs a slot');
+  const h = createHold({ shopId: id, serviceIds: [svc.id], staffId: null, startsAt: slotAt, deviceId: 'dev-setup-guest', guestName: 'G', idempotencyKey: 'setup-1', source: 'salon_link' });
+  assert.ok(!done('link'), 'an unconfirmed hold does not count');
+  confirmBooking(h.bookingId, { method: 'at_salon', label: 'x' });
+  assert.ok(done('link') && !done('first_visit'));
+  setBookingStatus(id, h.bookingId, 'completed');
+  assert.ok(done('first_visit'));
+  assert.equal(setupProgress(id).done, 2);
+}
+
+// ---- review fixes: the commission terms cannot be changed after the booking is made ----
+{
+  const { platformShareCents, commissionFreeUntil, rescheduleBooking, computeSalonPayout, isOwnBooking, createShopBooking, cancelBooking, customerBroughtBy, bookSeries, createDuoHold, setOwnCustomersFree, valuationModel } = storeAll;
+  const shop = allShops()[6];
+  const svc = effectiveServices(shop.id)[0];
+  let day = 4;
+  const slotOn = (device: string) => {
+    for (; day <= 90; day++) {
+      const sl = availability(shop.id, [svc.id], addDays(todayIso(), day), device).slots[0];
+      if (sl) {
+        day++;
+        return sl.start;
+      }
+    }
+    throw new Error('no slot');
+  };
+  const book = (device: string, extra: Record<string, unknown> = {}) => {
+    const h = createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: slotOn(device), deviceId: device, guestName: 'Fix', idempotencyKey: `fix-${device}-${day}`, ...extra });
+    return confirmBooking(h.bookingId, { method: 'card', label: 'x' });
+  };
+  // 1. Moving a booking to a date inside the free months does not make it free.
+  const m = book('dev-fix-move');
+  assert.equal(m.commissionPct, 12, 'the rate is fixed when the booking is made');
+  const full = platformShareCents(m);
+  assert.ok(full > 0);
+  m.startsAt = Date.parse(`${commissionFreeUntil(shop.id)}T10:00:00Z`) - 20 * 864e5; // fixture surgery: what a move to an earlier date does
+  assert.equal(platformShareCents(m), full, 'a move to an earlier date changes nothing');
+  assert.equal(typeof rescheduleBooking, 'function');
+  // 3. The share fixed at completion is what a later payout uses.
+  m.stripe = { sessionId: 's', paymentIntentId: 'p', chargedCents: m.quote.totalCents, refundedCents: 0 };
+  setBookingStatus(shop.id, m.id, 'completed');
+  const fixed = m.commission!.shareCents;
+  m.commissionPct = 0; // even if the terms were tampered with afterwards
+  assert.equal(computeSalonPayout(m).platformCents, fixed, 'a held payout released later is not re-priced');
+
+  // 7. Only this business's own internal identity counts as "entered by the business".
+  assert.ok(isOwnBooking({ deviceId: `shop:${shop.id}`, shopId: shop.id, source: 'marketplace' }));
+  assert.ok(!isOwnBooking({ deviceId: 'shop:someone-else', shopId: shop.id, source: 'marketplace' }), 'a made-up shop: id is not the business');
+
+  // 10. Placeholder phone numbers identify nobody.
+  createShopBooking(shop.id, [svc.id], null, slotOn(`shop:${shop.id}`), 'Ohne Nummer', { phone: '0000000' });
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-fix-junk', phone: '000 0000' }), null, '0000000 matches no one');
+  assert.equal(book('dev-fix-junk', { guestPhone: '000 0000' }).source, 'marketplace');
+
+  // 6. A confirmed booking that was later cancelled still shows who brought the customer.
+  const h = createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: slotOn('dev-fix-cancel'), deviceId: 'dev-fix-cancel', guestName: 'C', guestPhone: '0151 8100 811', idempotencyKey: 'fix-cancel-1' });
+  const c = confirmBooking(h.bookingId); // confirmed with nothing recorded as payment
+  assert.ok(c.confirmedAt, 'confirmation is stamped');
+  c.createdAt -= 60_000;
+  cancelBooking(c.id, { preview: false, by: 'shop' });
+  createShopBooking(shop.id, [svc.id], null, slotOn(`shop:${shop.id}`), 'C again', { phone: '0151 8100811' });
+  assert.equal(customerBroughtBy(shop.id, { deviceId: 'dev-fix-cancel', phone: '0151 8100 811' }), 'stylenow', 'cancel-and-re-enter does not turn a StyleNow customer into an own one');
+
+  // 4. A standing appointment keeps the terms of the booking it repeats, even with the rule switched off.
+  setOwnCustomersFree(false);
+  const parent = book('dev-fix-series', { source: 'salon_link' });
+  const series = bookSeries('dev-fix-series', parent.id, 4, 2);
+  assert.ok(series.booked.length > 0, 'fixture: at least one repeat fits');
+  assert.ok(series.booked.every((x) => x.source === 'salon_link' && x.commissionPct === 0), 'repeats of an own-link booking stay free');
+  setOwnCustomersFree(true);
+
+  // 5. A friend's seat is priced like the organizer's, however the organizer was recognised.
+  createShopBooking(shop.id, [svc.id], null, slotOn(`shop:${shop.id}`), 'Paula', { phone: '0151 8200 822' });
+  for (let d = day; d <= 90; d++) {
+    const sl = availability(shop.id, [svc.id], addDays(todayIso(), d), 'dev-fix-duo').slots.find((x) => x.staffIds.length >= 2);
+    if (!sl) continue;
+    const duo = createDuoHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: sl.start, deviceId: 'dev-fix-duo', guestName: 'Paula', guestPhone: '0151 8200822', idempotencyKey: 'fix-duo-1' }, 'Freundin');
+    assert.deepEqual([getBooking(duo.first.bookingId)!.source, getBooking(duo.second.bookingId)!.source], ['salon_link', 'salon_link'], 'both seats are the own customer\'s booking');
+    break;
+  }
+
+  // 9. A plan that shrinks never has more paying businesses than live ones.
+  const shrink = valuationModel({ businesses: [1000, 400, 400], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [0, 0, 0], multiple: 5 });
+  assert.ok(shrink.years.every((y) => y.paying <= y.businessesEnd), JSON.stringify(shrink.years.map((y) => [y.paying, y.businessesEnd])));
+}
+
 console.log('OK — every batch checks out: payments, loyalty, floor, records, scheduling, money products, care & safety, discovery & ops, verticals, round 5, its review fixes, and paying at the salon');

@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { addAvailabilityWatch, myWatches, removeAvailabilityWatch } from '@/core/store';
-import { badRequest, fail, isDevice, isStr } from '@/app/api/_lib/guards';
+import { badRequest, fail, isDevice, isStr, customerDevice } from '@/app/api/_lib/guards';
 
 export const dynamic = 'force-dynamic';
 
 /** Availability watches: the engine only lists or removes the given device's own watches. */
 export async function GET(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   if (!deviceId) return NextResponse.json({ error: 'missing_device' }, { status: 400 });
   return NextResponse.json({ watches: myWatches(deviceId) });
 }
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId');
+  const deviceId = customerDevice(req.nextUrl.searchParams.get('deviceId'));
   const watchId = req.nextUrl.searchParams.get('watchId');
   if (!deviceId || !watchId) return badRequest();
   removeAvailabilityWatch(deviceId, watchId);

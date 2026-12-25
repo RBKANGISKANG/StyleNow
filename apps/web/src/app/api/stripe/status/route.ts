@@ -1,3 +1,4 @@
+import { customerDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { getBooking } from '@/core/store';
 
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic';
  * expect; nothing here is public the way the shop-facing policies route is.
  */
 export async function GET(req: NextRequest) {
-  const deviceId = req.nextUrl.searchParams.get('deviceId') ?? '';
+  const deviceId = (customerDevice(req.nextUrl.searchParams.get('deviceId')) ?? '');
   const ids = (req.nextUrl.searchParams.get('bookingIds') ?? req.nextUrl.searchParams.get('bookingId') ?? '')
     .split(',')
     .filter(Boolean)

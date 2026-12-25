@@ -1697,6 +1697,38 @@ export async function apiShopCustomers(shopId: string): Promise<CustomerRow[]> {
   return store.customersForShop(shopId);
 }
 
+/** Getting-started progress for the dashboard, derived from what the business has really done. */
+export async function apiSetupProgress(shopId: string): Promise<store.SetupProgress> {
+  if (backendMode() === 'server') {
+    return (await getJson(`/api/shop/${shopId}/reports?view=setup`))?.data ?? { steps: [], done: 0, total: 0 };
+  }
+  await readyForRead();
+  return store.setupProgress(shopId);
+}
+
+export type CustomerImportResult = { added: number; updated: number; skipped: number; total: number };
+
+/** Bring an existing customer list along. Rows are objects keyed by the spreadsheet's column names. */
+export async function apiImportCustomers(shopId: string, rows: Array<Record<string, string>>): Promise<CustomerImportResult> {
+  if (backendMode() === 'server') {
+    const res = await fetch(`/api/shop/${shopId}/customers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rows }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'import_failed');
+    return res.json();
+  }
+  await localWrite();
+  // personal data: stays on this device/server, never in the synced shop document
+  return store.importCustomers(shopId, rows);
+}
+
+export async function apiClearImportedCustomers(shopId: string): Promise<void> {
+  if (backendMode() === 'server') {
+    await fetch(`/api/shop/${shopId}/customers`, { method: 'DELETE' });
+    return;
+  }
+  await localWrite();
+  store.clearImportedCustomers(shopId);
+}
+
 export async function apiSetCustomerNote(shopId: string, key: string, note: string): Promise<void> {
   if (backendMode() === 'server') {
     await fetch(`/api/shop/${shopId}/customers`, {

@@ -1,3 +1,4 @@
+import { isDevice } from '@/app/api/_lib/guards';
 import { sessionAccount } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { createDuoHold, SlotTaken } from '@/core/store';
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const key = req.headers.get('idempotency-key');
-  if (!body || !key || typeof body.deviceId !== 'string') {
+  if (!body || !key || !isDevice(body.deviceId)) {
     return NextResponse.json({ error: 'bad_request' }, { status: 400 });
   }
   try {

@@ -2,6 +2,7 @@ import { requireShopAccess } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   bookingLedger,
+  setupProgress,
   colourServicesThisWeek,
   dayDriftMin,
   dayLoadForecast,
@@ -36,11 +37,13 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
   const range = () => ISO.test(from) && ISO.test(to);
   try {
     // Shop-private views (money, staff pay, utilisation) need the owner.
-    if (['ledger', 'staff-earnings', 'utilization', 'colour-week', 'gaps'].includes(q.get('view') ?? '')) {
+    if (['ledger', 'staff-earnings', 'utilization', 'colour-week', 'gaps', 'setup'].includes(q.get('view') ?? '')) {
       const denied = requireShopAccess(req, id);
       if (denied) return denied;
     }
     switch (q.get('view')) {
+      case 'setup':
+        return NextResponse.json({ data: setupProgress(id) });
       case 'forecast':
         return NextResponse.json({ data: dayLoadForecast(id) });
       case 'load-range': {

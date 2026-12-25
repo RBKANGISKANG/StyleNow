@@ -1,4 +1,4 @@
-import { requireShopAccess } from '@/app/api/_lib/guards';
+import { requireShopAccess, isDevice } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { buyPackage, deletePackageOffer, packageOffers, packagesForShop, savePackageOffer } from '@/core/store';
 import { badRequest, cleanPayment, errStatus, fail, isStr, stripeGuard } from '@/app/api/_lib/guards';
@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const body = await req.json().catch(() => ({}));
-  if (typeof body.offerId !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId) {
+  if (typeof body.offerId !== 'string' || !isDevice(body.deviceId)) {
     return NextResponse.json({ error: 'bad_request' }, { status: 400 });
   }
   const blocked = stripeGuard(body.payment);
