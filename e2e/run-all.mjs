@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const FIRST = ['money', 'booking', 'auth', 'dashboard', 'pages']; // this order; anything else in the folder follows
-const present = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !['lib.mjs', 'run-all.mjs'].includes(f)).map((f) => f.slice(0, -4));
+const present = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !['lib.mjs', 'run-all.mjs', 'static.mjs'].includes(f)).map((f) => f.slice(0, -4));
 const wanted = process.argv.slice(2).map((a) => a.replace(/\.mjs$/, ''));
 const suites = [...FIRST.filter((s) => present.includes(s)), ...present.filter((s) => !FIRST.includes(s)).sort()].filter((s) => !wanted.length || wanted.includes(s));
 for (const w of wanted) if (!present.includes(w)) console.log(`(no suite called ${w})`);

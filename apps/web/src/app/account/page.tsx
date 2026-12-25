@@ -117,7 +117,7 @@ function SocialRow() {
         <span style={{ fontSize: '0.78rem', color: 'var(--ink-soft)', fontWeight: 600 }}>{t('acc_or_social')}</span>
         <span style={{ flex: 1, height: 1, background: 'var(--line)' }} />
       </div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {SOCIALS.filter((s) => allowed.includes(s.id)).map((s) => (
           <button
             key={s.id}

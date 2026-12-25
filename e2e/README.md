@@ -33,3 +33,11 @@ Each suite prints `PASS`/`FAIL` lines and ends with `<suite>: x/y passed`; the e
 
 Needs Playwright with a Chromium (`npm i -D playwright && npx playwright install chromium`
 on a fresh machine). `E2E_BASE` and `STYLENOW_ADMIN_KEY` override the defaults.
+
+Run one `run-all` at a time against a server: the suites share the same demo business.
+
+The browser-only build has its own suite (page sweep plus a booking without a server):
+
+```bash
+STATIC_DIR=apps/web/out node e2e/static.mjs   # an export built with PAGES_BASE_PATH=/StyleNow
+```
