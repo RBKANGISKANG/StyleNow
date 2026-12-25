@@ -6937,6 +6937,8 @@ export interface PlatformShopRow {
   payouts: 'ready' | 'pending' | 'none';
   /** commission on pay-at-salon visits not yet collected */
   owedCents: number;
+  /** customers on the business's imported list — a very large list deserves a look */
+  importedCustomers: number;
 }
 
 /**
@@ -6945,7 +6947,7 @@ export interface PlatformShopRow {
  * completed bookings paid online, so pay-at-salon visits carry none, and
  * nothing at all during a salon's first free months on the platform.
  */
-export function platformOverview(fromIso: string, toIso: string): { rows: PlatformShopRow[]; totals: Omit<PlatformShopRow, 'shopId' | 'name' | 'district' | 'registered' | 'paused' | 'noShowPct' | 'ratingAvg' | 'liveSince' | 'freeUntil' | 'payouts' | 'owedCents'> } {
+export function platformOverview(fromIso: string, toIso: string): { rows: PlatformShopRow[]; totals: Omit<PlatformShopRow, 'shopId' | 'name' | 'district' | 'registered' | 'paused' | 'noShowPct' | 'ratingAvg' | 'liveSince' | 'freeUntil' | 'payouts' | 'owedCents' | 'importedCustomers'> } {
   const from = dayStart(fromIso);
   const to = dayStart(addDays(toIso, 1));
   const rows = new Map<string, PlatformShopRow & { noShows: number; settled: number; chargeable: number }>();
@@ -6954,7 +6956,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
       shopId: s.id, name: s.name, district: s.district, registered: state.registeredShops.has(s.id),
       paused: state.pausedShops.has(s.id), bookings: 0, volumeCents: 0, onlineCompletedCents: 0,
       commissionCents: 0, noShowPct: null, ratingAvg: s.ratingAvg, noShows: 0, settled: 0,
-      liveSince: shopLiveSince(s.id), freeUntil: commissionFreeUntil(s.id), chargeable: 0, owedCents: commissionOwedBy(s.id),
+      liveSince: shopLiveSince(s.id), freeUntil: commissionFreeUntil(s.id), chargeable: 0, owedCents: commissionOwedBy(s.id), importedCustomers: importedCustomerCount(s.id),
       payouts: (() => {
         const a = state.payoutAccounts.get(s.id);
         return !a ? 'none' : a.payoutsEnabled ? 'ready' : 'pending';

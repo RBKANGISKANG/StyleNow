@@ -9,7 +9,7 @@ The server build (`npm run build && npm run start` in `apps/web`) is the real pr
 | `DATABASE_URL` | **yes** | Postgres (e.g. Supabase → Project settings → Database → connection string). Without it data is written to a local file. |
 | `STYLENOW_SESSION_SECRET` | **yes** | Long random string that signs login cookies (`openssl rand -base64 32`). If missing, one is generated and kept in the database. |
 | `STYLENOW_ADMIN_KEY` | **yes** | Password for `/admin`. |
-| `NEXT_PUBLIC_SITE_ORIGIN` | **yes** | Public address, e.g. `https://stylenow.de` — used in email links and Stripe redirects. |
+| `NEXT_PUBLIC_SITE_ORIGIN` | **yes** | Public address, e.g. `https://stylenow.de` — used in email links, Stripe redirects, canonical links, the sitemap and link previews. Set it before **building**, not only at start. |
 | `MAIL_FROM` | for email | e.g. `StyleNow <hallo@stylenow.de>` |
 | `RESEND_API_KEY` **or** `SMTP_URL` | for email | Resend API key, or any SMTP server: `smtps://user:pass@smtp.ionos.de:465` |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | optional | SMS confirmations + reminders |
@@ -53,6 +53,30 @@ It signs up a salon with a test IBAN, completes payout setup with Stripe's test 
 - The bookkeeping export (Dashboard → Revenue → CSV) shows per booking whose customer it was ("Own customer" / "StyleNow") and StyleNow's share.
 - The Prime extra is split 50/50.
 - Commission on visits paid at the salon is deducted from the salon's next payout; the admin shows what is still open per salon.
+
+## Bringing customers along (import)
+
+Dashboard → Customers → **Import customers (CSV)**. One row per customer with a name and a phone number or an email address; column names such as `Name`, `Phone`/`Telefon`/`Mobil`, `Email`/`E-Mail`, or `Vorname` + `Nachname` are recognised, with `;` or `,` as separator.
+
+- Imported customers appear in the customer list ("imported") until they book, and are recognised as the business's own customers by phone or email — commission-free under the rule above.
+- Each contact detail counts from the day it was imported: importing someone *after* StyleNow brought them changes nothing.
+- At most 5,000 imported customers per business. "Remove imported list" deletes the list again; bookings are not touched.
+- The list is personal data: it is stored on the server only and is never part of the shop document that browsers sync. A customer's "delete my data" removes them from it.
+- This recognition (and the "own customers" rule in general) needs **server mode** with the full booking history. The browser-only demo and the direct-Supabase mode only see recent bookings and are not reliable for it.
+
+## Getting-started checklist
+
+The dashboard's Today screen shows "Get your business ready" with a progress bar: logo, photos, payout details, first booking through the own link, customer list, notifications, first completed visit, inviting another business. Every tick is derived from what really happened; the business can hide the panel.
+
+## Search engines
+
+- Every business page has its own title, description and schema.org data (`HairSalon` / `BeautySalon` / `LocalBusiness`, with a "reserve" action).
+- `/sitemap.xml` and `/robots.txt` are generated. They use `NEXT_PUBLIC_SITE_ORIGIN` (see above) for the real address; without it they say `https://stylenow.app`.
+- The demo businesses carry demo ratings, which are published as rating markup. Remove the demo businesses before pointing a real domain at the server.
+
+## Tests
+
+`npm test` runs the engine tests. `e2e/` holds end-to-end suites that drive a running server through its real API and a browser — see `e2e/README.md` (`node e2e/run-all.mjs`).
 
 ## Staff
 

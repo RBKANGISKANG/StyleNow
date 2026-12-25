@@ -15,7 +15,8 @@ const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').replace(/\/+$/, '');
 const TRAILING_SLASH = process.env.STATIC_EXPORT === '1';
 
 function siteOrigin(): string {
-  const raw = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
+  // NEXT_PUBLIC_SITE_ORIGIN is the address the rest of the app already uses (email links, Stripe redirects).
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_SITE_ORIGIN || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
   try {
     new URL(raw);
     return raw;

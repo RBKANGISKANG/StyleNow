@@ -57,6 +57,24 @@ check('rule off: earlier bookings keep what was agreed', row(rows3, a2.id)?.orig
 const back = await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true });
 check('rule back on; approval switch untouched', back.j.settings?.ownCustomersFree === true && back.j.settings?.requireApproval === false);
 
+// Moving an appointment must not change what it costs: this business's free months ended on
+// 2026-09-01, so the front desk tries to move a StyleNow booking back into August.
+const carl = `dev-e2e-carl-${stamp}`;
+const c1 = await book(carl, SHOP.id, SHOP.service, {}, a5.day + 1);
+let moved = null;
+for (const hour of ['08', '09', '10', '11', '12', '13']) {
+  const r = await call(OWNER, `/api/shop/${SHOP.id}/bookings/${c1.id}/reschedule`, 'POST', { startsAt: Date.parse(`2026-08-20T${hour}:00:00Z`), staffId: null });
+  if (r.ok) {
+    moved = hour;
+    break;
+  }
+}
+await complete(OWNER, SHOP.id, c1.id);
+for (const b of await mine(carl)) refs.set(b.id, b.reference);
+const wide = (await call(OWNER, `/api/shop/${SHOP.id}/reports?view=ledger&from=2026-08-01&to=${inDays(120)}`)).j.data ?? [];
+const carlRow = wide.find((r) => r.reference === refs.get(c1.id));
+check(`moving a booking into the free months does not remove the commission (${moved ? 'moved to 20 Aug ' + moved + ':00Z' : 'move refused'})`, carlRow?.origin === 'stylenow' && carlRow.commissionCents === Math.round(carlRow.grossCents * 0.12), JSON.stringify(carlRow));
+
 // Free period: a brand-new business is commission-free for six months.
 const g = await admin('/api/admin/shops?from=' + today() + '&to=' + today());
 const sixMonths = (isoDay) => {
