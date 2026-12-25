@@ -15,8 +15,21 @@ service postgresql start
 
 # 3. the suites
 node e2e/money.mjs        # commission rules: six free months, own customers, the platform switch, ledger
-node e2e/run-all.mjs      # every suite in this folder
+node e2e/booking.mjs      # customer journey in the browser (book, pay at the salon / demo card, cancel) + booking API rules
+node e2e/auth.mjs         # accounts: register, session cookie, login, profile, password, GDPR export and delete
+node e2e/dashboard.mjs    # business side: Today + checklist, customer list and CSV import, access, "imported stays yours"
+node e2e/pages.mjs        # every screen on desktop/English and phone/German: errors, hydration, 5xx, sideways overflow; SEO
+node e2e/run-all.mjs      # every suite in this folder, in sequence (or: node e2e/run-all.mjs auth pages)
 ```
+
+Each suite prints `PASS`/`FAIL` lines and ends with `<suite>: x/y passed`; the exit code is non-zero on any failure.
+
+- `E2E_SLOW=1 node e2e/booking.mjs` also waits for a real hold to run out (8 minutes).
+- `auth.mjs` registers accounts, and the server allows 10 registrations per 15 minutes per IP:
+  the suite uses 3 per run, so run it at most three times in a quarter of an hour.
+- `auth.mjs` only notes (does not fail) when the confirmation mail could not be delivered;
+  start a mail catcher on the `SMTP_URL` port if you want it delivered.
+- Suites share one server and one database: run them one at a time (`run-all.mjs` does).
 
 Needs Playwright with a Chromium (`npm i -D playwright && npx playwright install chromium`
 on a fresh machine). `E2E_BASE` and `STYLENOW_ADMIN_KEY` override the defaults.

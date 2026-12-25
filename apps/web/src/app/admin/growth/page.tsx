@@ -76,6 +76,8 @@ export default function GrowthPage() {
   };
   const model = useMemo(() => valuationModel(inp), [inp]);
   const eur = (c: number) => money(c, lang);
+  // the app's language, never the browser's: the server renders this page too
+  const count = (n: number) => n.toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB');
   const big = (c: number) => (Math.abs(c) >= 1e8 ? `${(c / 1e8).toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB', { maximumFractionDigits: 1 })} M €` : eur(c));
   const setBiz = (i: number, n: number) => setInp((x) => ({ ...x, businesses: x.businesses.map((v, j) => (j === i ? n : v)) as [number, number, number] }));
   const setCost = (i: number, n: number) => setInp((x) => ({ ...x, costsPerYearCents: x.costsPerYearCents.map((v, j) => (j === i ? n * 100 : v)) as [number, number, number] }));
@@ -205,8 +207,8 @@ export default function GrowthPage() {
               {model.years.map((y) => (
                 <tr key={y.year} style={{ textAlign: 'right', borderTop: '1px solid var(--line)' }}>
                   <td style={{ textAlign: 'left', padding: '6px 0' }}>{t('og_year_n', { y: y.year })}</td>
-                  <td>{y.businessesEnd.toLocaleString()}</td>
-                  <td>{y.paying.toLocaleString()}</td>
+                  <td>{count(y.businessesEnd)}</td>
+                  <td>{count(y.paying)}</td>
                   <td style={{ color: 'var(--ink-soft)' }}>{big(y.gmvCents)}</td>
                   <td>{big(y.revenueCents)}</td>
                   <td>{big(y.grossProfitCents)}</td>

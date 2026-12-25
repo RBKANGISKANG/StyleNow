@@ -60,7 +60,7 @@ const view = (a: Account) => ({ id: a.id, email: a.email, deviceId: a.deviceId, 
 
 function withSession(req: NextRequest, a: Account, status = 200) {
   const res = NextResponse.json({ user: view(a) }, { status });
-  res.cookies.set(SESSION_COOKIE, sessionCookieValue(a.email), cookieOptions(req));
+  res.cookies.set(SESSION_COOKIE, sessionCookieValue(a), cookieOptions(req));
   return res;
 }
 
@@ -179,7 +179,9 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ action:
     if (!(await checkPassword(String(body.password ?? ''), a.passHash))) return bad('bad_credentials', 401);
     updateAccount(a.email, { passHash: await hashPassword(body.newPassword) });
   }
-  return NextResponse.json({ user: view(updateAccount(a.email, { profile: cleanProfile(body.profile) })) });
+  const updated = updateAccount(a.email, { profile: cleanProfile(body.profile) });
+  // A new password signs out every other device; this one gets a fresh session.
+  return body.newPassword !== undefined ? withSession(req, updated) : NextResponse.json({ user: view(updated) });
 }
 
 export async function DELETE(req: NextRequest, props: { params: Promise<{ action: string }> }) {

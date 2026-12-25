@@ -9,7 +9,7 @@
  * People are grouped by phone number when they gave one, because the same
  * person books from a laptop, then a phone, then gets booked at the counter.
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePaged, Pager } from '@/components/Pager';
 import { useI18n } from '@/lib/i18n';
@@ -50,6 +50,7 @@ function CustomersTab({ shopId }: { shopId: string }) {
   const PER_PAGE = 25;
   const { setToast, toastEl } = useToast();
   const { ask, dialog } = useConfirm();
+  const latest = useRef(0);
   const importedCount = (rows ?? []).filter((r) => r.imported).length;
 
   // Bring the customer list along from a spreadsheet or another booking tool.
@@ -67,7 +68,9 @@ function CustomersTab({ shopId }: { shopId: string }) {
 
   const load = useCallback(() => {
     if (!shopId) return;
-    void apiShopCustomers(shopId).then(setRows);
+    const ticket = ++latest.current;
+    // switching business quickly must not let the slower answer win
+    void apiShopCustomers(shopId).then((r) => ticket === latest.current && setRows(r));
   }, [shopId]);
 
   useEffect(() => {
