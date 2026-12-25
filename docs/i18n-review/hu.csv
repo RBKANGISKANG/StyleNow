@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kuponkód","","",""
 "acc_signin","Sign in","Bejelentkezés","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Elfogadom az Általános Szerződési Feltételeket és az Adatkezelési tájékoztatót (kötelező)","acc_terms: used non-standard 'Szolgáltatási feltételek'/'Adatvédelmi irányelvek'; standard Hungarian legal terms are ÁSZF and Adatkezelési tájékoztató.","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demó munkamenet – a valódi OAuth akkor aktiválódik, ha a szolgáltatót engedélyezik a Supabase-ben.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demó munkamenet – nem használ valódi fiókot; minden ezen az eszközön marad.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Már majdnem kész – erősítsd meg az imént e-mailben küldött linket, majd jelentkezz be.","","",""
 "acc_consents","Privacy & consents","Adatvédelem és hozzájárulások","","",""
 "acc_export","Download my data (JSON)","Adataim letöltése (JSON)","","",""

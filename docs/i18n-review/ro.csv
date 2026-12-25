@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Cod voucher","","",""
 "acc_signin","Sign in","Autentificare","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Accept Termenii și condițiile și Politica de confidențialitate (obligatoriu)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Sesiune demo — OAuth real se activează după ce furnizorul este activat în Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Sesiune demo — nu se folosește un cont real; totul rămâne pe acest dispozitiv.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Aproape gata — confirmă linkul pe care ți l-am trimis pe email, apoi autentifică-te.","","",""
 "acc_consents","Privacy & consents","Confidențialitate și consimțăminte","","",""
 "acc_export","Download my data (JSON)","Descarcă datele mele (JSON)","","",""

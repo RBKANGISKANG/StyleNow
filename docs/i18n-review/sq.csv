@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kodi i kuponit","","",""
 "acc_signin","Sign in","Hyr","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Pranoj Kushtet e Shërbimit dhe Politikën e Privatësisë (e detyrueshme)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Sesion demo — OAuth real aktivizohet sapo ofruesi të aktivizohet në Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Sesion demo — nuk përdoret asnjë llogari e vërtetë; gjithçka mbetet në këtë pajisje.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Pothuajse gati — konfirmo lidhjen që të dërguam me email, pastaj hyr.","","",""
 "acc_consents","Privacy & consents","Privatësia dhe pëlqimet","","",""
 "acc_export","Download my data (JSON)","Shkarko të dhënat e mia (JSON)","","",""

@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Код ваучера","","",""
 "acc_signin","Sign in","Увійти","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Я приймаю Умови користування та Політику конфіденційності (обов’язково)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Демо-сесія — справжній OAuth запрацює, щойно провайдера буде ввімкнено в Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Демо-сесія — справжній обліковий запис не використовується; усе залишається на цьому пристрої.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Майже готово — підтверди посилання, яке ми щойно надіслали на пошту, а тоді увійди.","","",""
 "acc_consents","Privacy & consents","Конфіденційність і згоди","","",""
 "acc_export","Download my data (JSON)","Завантажити мої дані (JSON)","","",""

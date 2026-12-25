@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Vautšeri kood","","",""
 "acc_signin","Sign in","Logi sisse","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Nõustun kasutustingimuste ja privaatsuspoliitikaga (kohustuslik)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demosessioon — päris OAuth aktiveerub, kui pakkuja on Supabase'is lubatud.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demosessioon — päris kontot ei kasutata; kõik jääb sellesse seadmesse.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Peaaegu valmis — kinnita link, mille just e-postiga saatsime, ja logi siis sisse.","","",""
 "acc_consents","Privacy & consents","Privaatsus ja nõusolekud","","",""
 "acc_export","Download my data (JSON)","Laadi mu andmed alla (JSON)","","",""

@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Cód dearbháin","","",""
 "acc_signin","Sign in","Sínigh isteach","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Glacaim leis na Téarmaí Seirbhíse agus an Polasaí Príobháideachais (riachtanach)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Seisiún taispeána — gníomhachtaítear OAuth fíor nuair a chumasaítear an soláthraí i Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Seisiún taispeána — ní úsáidtear fíorchuntas; fanann gach rud ar an ngléas seo.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Beagnach ann — deimhnigh an nasc a sheol muid chugat le r-phost, ansin sínigh isteach.","","",""
 "acc_consents","Privacy & consents","Príobháideachas agus toilithe","","",""
 "acc_export","Download my data (JSON)","Íoslódáil mo shonraí (JSON)","","",""
