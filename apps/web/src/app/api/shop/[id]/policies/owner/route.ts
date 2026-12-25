@@ -1,6 +1,6 @@
 import { requireShopAccess } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
-import { arrivalNoteOf, consentTextOf, payAtSalonOf } from '@/core/store';
+import { arrivalNoteOf, autoMessagesOf, cardHoldOf, consentTextOf, payAtSalonOf, shopById } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,5 +21,8 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     arrivalNoteOwn: arrivalNoteOf(params.id),
     consentText: consentTextOf(params.id),
     payAtSalon: payAtSalonOf(params.id),
+    cardHold: cardHoldOf(params.id),
+    autoMessages: autoMessagesOf(params.id),
+    policy: shopById(params.id)?.policy ?? null,
   });
 }

@@ -50,7 +50,7 @@ function toHtml(text: string): string {
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;color:#1f1a24;max-width:560px;margin:auto;padding:24px"><div style="font-weight:700;font-size:20px;margin-bottom:16px">✂️ Style<span style="color:#e8445a">Now</span></div>${body}<p style="color:#8a8291;font-size:12px;margin-top:24px">StyleNow · Hamburg</p></div>`;
 }
 
-export async function sendEmail(to: string, subject: string, text: string): Promise<boolean> {
+export async function sendEmail(to: string, subject: string, text: string, headers?: Record<string, string>): Promise<boolean> {
   const from = process.env.MAIL_FROM ?? '';
   if (!to || !/@/.test(to)) return false;
   try {
@@ -58,7 +58,7 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ from, to, subject, text, html: toHtml(text) }),
+        body: JSON.stringify({ from, to, subject, text, html: toHtml(text), ...(headers ? { headers } : {}) }),
       });
       if (!res.ok) throw new Error(`resend ${res.status} ${(await res.text()).slice(0, 120)}`);
       record({ at: Date.now(), channel: 'email', to, subject, status: 'sent', provider: 'resend' });
@@ -67,7 +67,7 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
     if (from && process.env.SMTP_URL) {
       const nodemailer = await import('nodemailer');
       const t = nodemailer.createTransport(process.env.SMTP_URL);
-      await t.sendMail({ from, to, subject, text, html: toHtml(text) });
+      await t.sendMail({ from, to, subject, text, html: toHtml(text), headers });
       record({ at: Date.now(), channel: 'email', to, subject, status: 'sent', provider: 'smtp' });
       return true;
     }

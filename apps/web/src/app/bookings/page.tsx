@@ -88,6 +88,8 @@ interface Bk {
   review: { rating: number; text: string; date: string } | null;
   tipCents: number;
   payment: { method: string; label: string } | null;
+  cardLabel: string | null;
+  feeCharge: { status: string; cents: number } | null;
 }
 
 interface Wl {
@@ -103,7 +105,7 @@ export default function BookingsPage() {
   const { t, lang } = useI18n();
   const [bookings, setBookings] = useState<Bk[] | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
-  const [cancelFor, setCancelFor] = useState<{ id: string; feeCents: number; refundCents: number; reason: string } | null>(null);
+  const [cancelFor, setCancelFor] = useState<{ id: string; feeCents: number; refundCents: number; reason: string; cardLabel?: string | null } | null>(null);
   // Asked once, at the only moment the answer is known.
   const [cancelWhy, setCancelWhy] = useState<CancelReason | ''>('');
   const [moveFor, setMoveFor] = useState<string | null>(null);
@@ -179,6 +181,16 @@ export default function BookingsPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // The review email links straight to the visit it asks about.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('review');
+    if (!id || !bookings?.some((b) => b.id === id)) return;
+    setTab('past');
+    const timer = setTimeout(() => document.getElementById(`bk-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150);
+    window.history.replaceState(null, '', window.location.pathname);
+    return () => clearTimeout(timer);
+  }, [bookings]);
+
   const now = Date.now();
   const byPerson = (bookings ?? []).filter((b) =>
     personFilter === 'all' ? true : personFilter === 'me' ? !b.forPersonId : b.forPersonId === personFilter,
@@ -202,14 +214,14 @@ export default function BookingsPage() {
   const previewCancel = async (id: string) => {
     setCancelWhy('');
     const data = await apiCancel(id, true);
-    if (data) setCancelFor({ id, ...data });
+    if (data) setCancelFor({ ...data, id });
   };
 
   const doCancel = async () => {
     if (!cancelFor) return;
-    await apiCancel(cancelFor.id, false, cancelWhy || undefined);
+    const r = await apiCancel(cancelFor.id, false, cancelWhy || undefined);
     closeCancel();
-    setToast('✅ ' + t('st_cancelled_by_customer'));
+    setToast('✅ ' + t('st_cancelled_by_customer') + (r?.feeCharge?.status === 'paid' ? ` · ${t('gk_fee_paid', { fee: money(r.feeCharge.cents, lang) })}` : ''));
     void load();
   };
 
@@ -293,7 +305,7 @@ export default function BookingsPage() {
         </div>
       ) : (
         list.map((b, i) => (
-          <div className="bk-card" key={b.id} style={{ animationDelay: `${i * 0.04}s` }}>
+          <div className="bk-card" id={`bk-${b.id}`} key={b.id} style={{ animationDelay: `${i * 0.04}s` }}>
             <div
               className="bk-strip"
               style={{
@@ -336,6 +348,7 @@ export default function BookingsPage() {
                 {tab === 'upcoming' && (
                   <div className="pol">🛈 {t('free_until', { h: b.policy.freeUntilHours })}</div>
                 )}
+                {tab === 'upcoming' && b.cardLabel && <div className="pol">💳 {t('gk_on_file', { card: b.cardLabel })}</div>}
                 {/* the waiting-room question, answered before leaving home */}
                 {tab === 'upcoming' && b.shop && drift[b.shop.id] !== undefined && (
                   <div className="pol" style={{ color: 'var(--amber, #b8860b)', fontWeight: 700 }}>
@@ -344,7 +357,9 @@ export default function BookingsPage() {
                 )}
                 {b.cancellation && (
                   <div className="pol">
-                    {b.cancellation.feeCents > 0
+                    {b.feeCharge
+                      ? t(`gk_fee_${b.feeCharge.status === 'pending' ? 'failed' : b.feeCharge.status}` as MsgKey, { fee: money(b.feeCharge.cents, lang) })
+                      : b.cancellation.feeCents > 0
                       ? t('cancel_fee', {
                           fee: money(b.cancellation.feeCents, lang),
                           refund: money(b.cancellation.refundCents, lang),
@@ -561,7 +576,11 @@ export default function BookingsPage() {
             {cancelFor?.id === b.id && (
               <div style={{ padding: '0 18px 16px' }}>
                 <div className="alert" style={{ marginBottom: 10 }}>
-                  {cancelFor.feeCents === 0
+                  {cancelFor.cardLabel && cancelFor.feeCents > b.paidCents
+                    ? t('gk_cancel_fee', { fee: money(cancelFor.feeCents - b.paidCents, lang), card: cancelFor.cardLabel })
+                    : b.paidCents === 0 && cancelFor.feeCents === 0
+                    ? t('gk_cancel_free')
+                    : cancelFor.feeCents === 0
                     ? t('cancel_free', { refund: money(cancelFor.refundCents, lang) })
                     : t('cancel_fee', {
                         fee: money(cancelFor.feeCents, lang),
@@ -761,6 +780,7 @@ export default function BookingsPage() {
         {recap === null ? (
           <button
             className="btn btn-soft"
+            suppressHydrationWarning
             onClick={() => void apiCustomerRecap(new Date().getFullYear()).then(setRecap)}
           >
             {t('recap_btn', { year: new Date().getFullYear() })}

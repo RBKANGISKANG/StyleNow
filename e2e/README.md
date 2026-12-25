@@ -19,8 +19,13 @@ node e2e/booking.mjs      # customer journey in the browser (book, pay at the sa
 node e2e/auth.mjs         # accounts: register, session cookie, login, profile, password, GDPR export and delete
 node e2e/dashboard.mjs    # business side: Today + checklist, customer list and CSV import, access, "imported stays yours"
 node e2e/pages.mjs        # every screen on desktop/English and phone/German: errors, hydration, 5xx, sideways overflow; SEO
+node e2e/guarantee.mjs    # card guarantee, automatic emails, unsubscribe, calendar links, website button (starts its own server on 8313)
 node e2e/run-all.mjs      # every suite in this folder, in sequence (or: node e2e/run-all.mjs auth pages)
 ```
+
+`guarantee.mjs` brings a fake Stripe, a mailbox and a movable clock. Point `STRIPE_MOCK_URL` at a running
+[stripe-mock](https://github.com/stripe/stripe-mock) of the same API version as the SDK (currently v0.205.0) and
+every request is also validated against Stripe's official API description.
 
 Each suite prints `PASS`/`FAIL` lines and ends with `<suite>: x/y passed`; the exit code is non-zero on any failure.
 

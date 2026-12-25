@@ -331,13 +331,15 @@ export type ConfirmOutcome =
 export async function apiConfirm(
   bookingId: string,
   payment?: { method: PaymentMethod; label: string },
+  /** demo checkout: the masked card left as a guarantee, and that the guest agreed to its terms */
+  card?: { label: string; lang: 'de' | 'en' },
 ): Promise<ConfirmOutcome> {
   const mode = backendMode();
   if (mode === 'server') {
     const res = await fetch(`/api/bookings/${bookingId}/confirm`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ payment, deviceId: deviceId() }),
+      body: JSON.stringify({ payment, deviceId: deviceId(), ...(card ? { cardLabel: card.label, cardConsent: true, lang: card.lang } : {}) }),
     });
     if (res.status === 410) return { ok: false, code: 'hold_expired' };
     if (!res.ok) return { ok: false, code: 'error' };
@@ -345,6 +347,11 @@ export async function apiConfirm(
   }
   await ready();
   try {
+    const own = card ? store.getBooking(bookingId) : undefined;
+    if (card && own) {
+      const terms = store.guaranteeText(card.lang, store.shopById(own.shopId)?.name ?? 'StyleNow', store.guaranteeOf(bookingId) ?? store.guaranteeFees(own));
+      store.recordCardOnFile(bookingId, { label: card.label, consentText: terms });
+    }
     const b =
       backendMode() === 'supabase'
         ? await sb.confirmBooking(bookingId, payment)
@@ -360,6 +367,17 @@ export interface CancelResult {
   feeCents: number;
   refundCents: number;
   reason: string;
+  /** the card a late fee would be (or was) taken from */
+  cardLabel?: string | null;
+  feeCharge?: { status: string; cents: number } | null;
+}
+
+/** Without a server there is no processor: the demo card is "charged" on paper only. */
+function settleDemoFee(bookingId: string): { status: string; cents: number } | null {
+  if (store.beginFeeCharge(bookingId)) store.finishFeeCharge(bookingId, { ok: true });
+  store.forgetCard(bookingId);
+  const f = store.getBooking(bookingId)?.feeCharge;
+  return f ? { status: f.status, cents: f.cents } : null;
 }
 
 export async function apiCancel(
@@ -382,7 +400,9 @@ export async function apiCancel(
       backendMode() === 'supabase'
         ? await sb.cancelBooking(bookingId, { preview, by: 'customer', reason })
         : store.cancelBooking(bookingId, { preview, by: 'customer', reason });
-    return { feeCents: r.feeCents, refundCents: r.refundCents, reason: r.reason };
+    const cardLabel = store.getBooking(bookingId)?.cardOnFile?.label ?? null;
+    const feeCharge = preview || backendMode() === 'supabase' ? null : settleDemoFee(bookingId);
+    return { feeCents: r.feeCents, refundCents: r.refundCents, reason: r.reason, cardLabel, feeCharge };
   } catch {
     return null;
   }
@@ -434,7 +454,71 @@ export async function apiSetStatus(
   }
   await ready();
   if (backendMode() === 'supabase') await sb.setBookingStatus(shopId, bookingId, status, settledBy);
-  else store.setBookingStatus(shopId, bookingId, status, settledBy);
+  else {
+    store.setBookingStatus(shopId, bookingId, status, settledBy);
+    settleDemoFee(bookingId);
+  }
+}
+
+/** A guarantee fee the bank declined can be tried again; any fee can be given back. Owner only. */
+export async function apiFeeAction(shopId: string, bookingId: string, action: 'retry' | 'waive'): Promise<{ status: string; cents: number } | null> {
+  if (backendMode() === 'server') {
+    const res = await fetch(`/api/shop/${shopId}/bookings/${bookingId}/fee`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? 'fee_failed');
+    return data.feeCharge ?? null;
+  }
+  await localWrite();
+  if (action === 'waive') {
+    store.waiveFee(shopId, bookingId);
+    store.forgetCard(bookingId);
+  }
+  const f = action === 'retry' ? settleDemoFee(bookingId) : store.getBooking(bookingId)?.feeCharge;
+  return f ? { status: f.status, cents: f.cents } : null;
+}
+
+export interface ShopFollowUps {
+  cardHold: boolean;
+  autoMessages: store.AutoMessages;
+  policy: { freeUntilHours: number; lateFeePercent: number; noShowFeePercent: number } | null;
+}
+
+/** Owner settings: card guarantee and automatic follow-up emails. */
+export async function apiFollowUps(shopId: string): Promise<ShopFollowUps | null> {
+  if (backendMode() === 'server') {
+    const res = await fetch(`/api/shop/${shopId}/policies/owner`);
+    return res.ok ? await res.json() : null;
+  }
+  await readyForRead();
+  return { cardHold: store.cardHoldOf(shopId), autoMessages: store.autoMessagesOf(shopId), policy: store.shopById(shopId)?.policy ?? null };
+}
+
+export async function apiSetFollowUps(shopId: string, patch: { cardHold?: boolean; autoMessages?: Partial<store.AutoMessages> }): Promise<void> {
+  if (backendMode() === 'server') {
+    const res = await fetch(`/api/shop/${shopId}/policies`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
+    if (!res.ok) throw new Error('save_failed');
+    return;
+  }
+  await localWrite();
+  if (patch.cardHold !== undefined) store.setCardHold(shopId, patch.cardHold);
+  if (patch.autoMessages) store.setAutoMessages(shopId, patch.autoMessages);
+  syncConfig(shopId);
+}
+
+/**
+ * The secret address a phone's calendar app subscribes to. Only a server can
+ * answer it, so everywhere else this reports "unavailable" instead of a dead link.
+ */
+export async function apiCalendarFeed(shopId: string, staffId: string | null, action: 'get' | 'create' | 'remove' = 'get'): Promise<{ available: boolean; url: string | null }> {
+  if (backendMode() !== 'server') return { available: false, url: null };
+  const q = staffId ? `?staffId=${encodeURIComponent(staffId)}` : '';
+  const res = await fetch(`/api/shop/${shopId}/calendar-feed${q}`, { method: action === 'get' ? 'GET' : action === 'create' ? 'POST' : 'DELETE' });
+  if (!res.ok) return { available: false, url: null };
+  return { available: true, url: (await res.json()).url ?? null };
 }
 
 /** Does this salon let a guest settle at the counter? */

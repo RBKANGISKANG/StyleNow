@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { confirmBooking, HoldExpired, type PaymentMethod } from '@/core/store';
+import { confirmBooking, HoldExpired, type PaymentMethod, guaranteeFees, guaranteeOf, guaranteeText, recordCardOnFile, shopById } from '@/core/store';
 import { stripeConfigured } from '@/lib/stripe-server';
 import { ownBooking } from '@/app/api/_lib/guards';
 
@@ -33,6 +33,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     body?.payment && METHODS.includes(body.payment.method) && typeof body.payment.label === 'string'
       ? { method: body.payment.method as PaymentMethod, label: String(body.payment.label).slice(0, 40) }
       : undefined;
+  // Demo checkout only (no processor): the masked label of the made-up card
+  // stands in for a saved one. With Stripe, only Stripe can put a card on file.
+  if (!stripeConfigured() && payment?.method === 'at_salon' && typeof body?.cardLabel === 'string' && body.cardConsent === true) {
+    const lang = body.lang === 'en' ? 'en' : 'de';
+    try {
+      recordCardOnFile(params.id, { label: body.cardLabel, consentText: guaranteeText(lang, shopById(own.booking.shopId)?.name ?? 'StyleNow', guaranteeOf(params.id) ?? guaranteeFees(own.booking)) });
+    } catch {
+      return NextResponse.json({ error: 'hold_expired' }, { status: 410 });
+    }
+  }
   // Without this, a request that simply left the payment out was confirmed
   // and marked as paid in full. Only a booking with nothing left to pay
   // (a free stamp reward, a voucher or package that covers it) may skip it.
@@ -46,6 +56,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     if (e instanceof HoldExpired) {
       return NextResponse.json({ error: 'hold_expired' }, { status: 410 });
     }
-    return NextResponse.json({ error: (e as Error).message }, { status: 404 });
+    const msg = (e as Error).message;
+    return NextResponse.json({ error: msg }, { status: msg === 'card_required' ? 402 : 404 });
   }
 }

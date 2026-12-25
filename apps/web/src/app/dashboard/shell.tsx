@@ -83,6 +83,9 @@ export interface Overview {
     totalCents: number;
     paidCents: number;
     payMethod: string | null;
+    cardLabel: string | null;
+    noShowFeeCents: number;
+    feeCharge: { status: string; cents: number } | null;
     settledBy: 'cash' | 'card' | null;
     checkedInAt: number | null;
     techFormula: string | null;

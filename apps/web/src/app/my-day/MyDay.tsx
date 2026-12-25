@@ -16,6 +16,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money, timeOf, weekdayShort, dayNum, monthShort } from '@/lib/format';
 import { StaffWeekGrid } from '@/components/StaffWeekGrid';
+import { CalendarFeedPanel } from '@/components/CalendarFeedPanel';
+import { noShowQuestion } from '@/components/AppointmentDialog';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { apiOverview, apiHrOverview, apiSetStatus, apiSetCustomerNote, type HrRow, apiMyStaffSeats, type StaffSeat } from '@/lib/api';
 import { apiStaffAbsences, apiRequestAbsence, type Absence, type AbsenceKind } from '@/lib/api';
 import { todayIso, addDays } from '@/core/time';
@@ -32,6 +35,8 @@ export function MyDay({ shops: seedShops }: { shops: Array<{ id: string; name: s
   const [hr, setHr] = useState<HrRow | null>(null);
   const [restored, setRestored] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const { ask, dialog } = useConfirm();
+  const [notice, setNotice] = useState('');
   // A signed-in team member: their salon and their own name, without picking.
   const [seats, setSeats] = useState<StaffSeat[]>([]);
   const shops = useMemo(
@@ -112,6 +117,7 @@ export function MyDay({ shops: seedShops }: { shops: Array<{ id: string; name: s
 
   return (
     <div>
+      {dialog}
       <div className="page-title">
         <h1>🪄 {t('md_title')}</h1>
         <label className="chip">
@@ -226,6 +232,7 @@ export function MyDay({ shops: seedShops }: { shops: Array<{ id: string; name: s
 
               <section className="section">
                 <h2>{t('md_schedule')}</h2>
+                {notice && <div className="alert" style={{ marginBottom: 10 }}>{notice}</div>}
                 {workingMin === 0 ? (
                   <div className="empty">
                     <div className="big">🌴</div>
@@ -272,7 +279,13 @@ export function MyDay({ shops: seedShops }: { shops: Array<{ id: string; name: s
                                 <button
                                   className="btn btn-ghost sm"
                                   onClick={() => {
-                                    void apiSetStatus(shopId, b.id, 'no_show').then(load);
+                                    const run = () =>
+                                      apiSetStatus(shopId, b.id, 'no_show').then(
+                                        () => { setNotice(''); load(); },
+                                        (e: Error) => setNotice(t(e.message === 'too_early' ? 'gk_too_early' : 'gk_action_failed')),
+                                      );
+                                    if (b.cardLabel) ask(noShowQuestion(t, lang, b, run));
+                                    else void run();
                                   }}
                                 >
                                   {t('mark_no_show')}
@@ -317,6 +330,11 @@ export function MyDay({ shops: seedShops }: { shops: Array<{ id: string; name: s
                   </div>
                 </section>
               )}
+
+              <section className="section">
+                <h2>📆 {t('kf_title')}</h2>
+                <CalendarFeedPanel shopId={shopId} staffId={staffId} />
+              </section>
 
               {hr && (
                 <section className="section">

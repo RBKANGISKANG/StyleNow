@@ -11,7 +11,7 @@
  * The booking is confirmed on the server, from the Checkout Session, not from
  * anything this component says. A browser is not a witness.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadStripe, type Stripe } from '@stripe/stripe-js';
 import { EmbeddedCheckout, EmbeddedCheckoutProvider } from '@stripe/react-stripe-js';
 import { useI18n } from '@/lib/i18n';
@@ -40,6 +40,8 @@ export function StripeCheckout({
   bookingIds,
   onPaid,
   onExpired,
+  onHeld,
+  guarantee = false,
 }: {
   publishableKey: string;
   /** Every seat in the basket — a pair or a party pays once, not per chair. */
@@ -47,9 +49,20 @@ export function StripeCheckout({
   /** The seat is confirmed on the server; this just moves the screen on. */
   onPaid: (reference: string) => void;
   onExpired: () => void;
+  /** The server keeps the seat for as long as Stripe's form is open: the new end of the hold. */
+  onHeld?: (holdExpiresAt: number) => void;
+  /** Only save a card as a guarantee (the guest has ticked the terms); nothing is charged. */
+  guarantee?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [error, setError] = useState('');
+  // The page around us redraws every second (the countdown) and hands in new
+  // functions each time. Kept in a ref, they cannot restart the polling below —
+  // which otherwise never got to its first question.
+  const cb = useRef({ onPaid, onExpired, onHeld });
+  useEffect(() => {
+    cb.current = { onPaid, onExpired, onHeld };
+  });
 
   // The provider swallows a rejected stripe promise silently (its own .then
   // has no .catch) — watch it ourselves so a failed script load becomes a
@@ -63,19 +76,21 @@ export function StripeCheckout({
   // A stable key for the basket: the array is rebuilt on every render.
   const idsKey = bookingIds.join(',');
   const fetchClientSecret = useCallback(async () => {
-    const res = await fetch('/api/stripe/session', {
+    const res = await fetch(guarantee ? '/api/stripe/card-hold' : '/api/stripe/session', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ bookingIds }),
+      body: JSON.stringify(guarantee ? { bookingIds, deviceId: deviceId(), consent: true, lang: lang === 'de' ? 'de' : 'en' } : { bookingIds }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (data.error === 'hold_expired') onExpired();
+      if (data.error === 'hold_expired') cb.current.onExpired();
       else setError(String(data.error ?? 'stripe_error'));
       throw new Error(String(data.error ?? 'stripe_error'));
     }
+    if (typeof data.holdExpiresAt === 'number') cb.current.onHeld?.(data.holdExpiresAt);
     return String(data.clientSecret ?? '');
-  }, [idsKey, onExpired]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey]);
 
   // Card payments finish inside the iframe without ever leaving the page, so
   // there is no redirect to learn from — poll the session until the server
@@ -91,7 +106,7 @@ export function StripeCheckout({
           `/api/stripe/status?bookingIds=${encodeURIComponent(bookingIds.join(','))}&deviceId=${encodeURIComponent(deviceId())}`,
         );
         const data = await res.json().catch(() => ({}));
-        if (alive && data.paid) { onPaid(String(data.reference ?? '')); return; }
+        if (alive && data.paid) { cb.current.onPaid(String(data.reference ?? '')); return; }
       } catch {
         // a blip between polls is not worth telling anyone about
       }
@@ -100,7 +115,7 @@ export function StripeCheckout({
     const id = window.setTimeout(() => void tick(), 2000);
     return () => { alive = false; window.clearTimeout(id); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookingIds.join(','), onPaid]);
+  }, [idsKey]);
 
   if (error) return <p className="panel" style={{ color: 'var(--danger)' }}>{t('st_error')}</p>;
 

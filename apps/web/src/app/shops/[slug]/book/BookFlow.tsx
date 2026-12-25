@@ -26,8 +26,8 @@ import { useI18n, type MsgKey as MsgKeyT } from '@/lib/i18n';
 import { slotTone, slotDelta, slotReason } from '@/lib/prime';
 import { money, timeOf, dateOf, fullDateOf, weekdayShort, dayNum, monthShort } from '@/lib/format';
 import { apiAvailability, apiHold, apiDuoHold, apiConfirm, apiLoyaltyBalance, apiWaitlistJoin, apiShopServices, apiPrimeWindows, apiShopAnnouncement, apiStampStatus, apiCheapestSlots, apiSuggestedAddOns, apiStaffInsights, apiAlternativesFor, apiSavedPeople, apiAddPerson, apiPatchTestValid, apiConsultDone, apiEnsureConsultService, apiMyPackages, apiGroupHold, apiAddWatch, apiShopStaffMeta, apiBundleDiscount, apiConsentRequired, apiPayAtSalon, apiStripeConfig } from '@/lib/api';
-import { validateVoucher, referralUsable, PRIME_PERCENT, PRIME_MIN_CENTS, primeSurcharge } from '@/core/store';
-import type { SaverSlot, StaffInsight, NearbyAlternative, SavedPerson as SavedPersonT } from '@/core/store';
+import { guaranteeText, sumGuarantee, validateVoucher, referralUsable, PRIME_PERCENT, PRIME_MIN_CENTS, primeSurcharge } from '@/core/store';
+import type { GuaranteeFees, SaverSlot, StaffInsight, NearbyAlternative, SavedPerson as SavedPersonT } from '@/core/store';
 import { deviceId } from '@/lib/device';
 import { LOYALTY_POINTS_PER_EURO_REDEEMED } from '@/core/seed';
 import { todayIso, addDays, dayStart } from '@/core/time';
@@ -90,6 +90,7 @@ interface Hold {
     depositCents: number;
     breakdown: BreakdownLine[];
   };
+  guarantee?: GuaranteeFees | null;
 }
 
 const GUEST_KEY = 'stylenow.guest';
@@ -229,6 +230,10 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
   // being asked for — a deposit is exactly the part that cannot wait.
   const [salonOk, setSalonOk] = useState(false);
   const [payLater, setPayLater] = useState(false);
+  // The card guarantee: terms ticked by the guest, never by us.
+  const [cardTerms, setCardTerms] = useState(false);
+  const [cardOnFile, setCardOnFile] = useState('');
+  const [marketingOk, setMarketingOk] = useState(false);
   useEffect(() => {
     void apiPayAtSalon(shop.id).then(setSalonOk);
   }, [shop.id]);
@@ -598,6 +603,10 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
   // payLater left over from a basket that has since grown a deposit would
   // otherwise enable a button whose handler quietly does nothing.
   const atSalon = Boolean(hold) && payLater && salonOk && hold!.quote.depositCents === 0 && extraHolds.every((h) => h.quote.depositCents === 0);
+  const guarantee = atSalon ? sumGuarantee([hold!, ...extraHolds].map((h) => h.guarantee ?? null)) : null;
+  // Both languages are written out in full; every other language reads the English terms, which are then the binding ones.
+  const termsLang = lang === 'de' ? 'de' : 'en';
+  const stripeGuarantee = Boolean(stripeKey) && guarantee !== null;
   // Stripe takes over the checkout only when there is actually money to take
   // online: a free visit, or one settling at the counter, never reaches it.
   const stripeLive = Boolean(stripeKey) && !atSalon && Boolean(hold) && dueOf(hold!) + extrasDue > 0;
@@ -666,6 +675,7 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
       forMinor: forMinor || undefined,
       guardianName: forMinor ? guardianName : undefined,
       occasion: occasion ?? undefined,
+      marketingOk: marketingOk || undefined,
       consentName: consentText ? consentName.trim() : undefined,
     };
     const outcome = duo
@@ -712,7 +722,9 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
       : due > 0
         ? (pay ?? undefined)
         : undefined;
-    const outcome = await apiConfirm(hold.bookingId, method);
+    if (guarantee && (!cardTerms || pay?.method !== 'card')) return;
+    const card = guarantee && pay ? { label: pay.label, lang: termsLang as 'de' | 'en' } : undefined;
+    const outcome = await apiConfirm(hold.bookingId, method, card);
     if (!outcome.ok) {
       if (outcome.code === 'hold_expired') {
         setHold(null);
@@ -725,13 +737,14 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
     }
     let reference2: string | undefined;
     for (const h of extraHolds) {
-      const seat = await apiConfirm(h.bookingId, method);
+      const seat = await apiConfirm(h.bookingId, method, card);
       // The party held together, so a later-seat expiry here is next to
       // impossible — but if it happens, the earlier bookings still stand and
       // the confirmation simply names fewer references.
       if (seat.ok && !reference2) reference2 = seat.reference;
     }
     if (due > 0 && pay) rememberPayment(pay); // next checkout is one tap
+    if (card) setCardOnFile(card.label);
     setConfirmed({ reference: outcome.reference, reference2 });
   };
 
@@ -786,10 +799,16 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
                 <span>{money(q.depositCents, lang)}</span>
               </div>
             )}
-            {pay && (
+            {pay && !atSalon && (
               <div className="quote-line muted">
                 <span>{t('paid_via')}</span>
                 <span>{pay.label}</span>
+              </div>
+            )}
+            {guarantee && (
+              <div className="quote-line muted">
+                <span>💳 {t('gk_done')}</span>
+                <span>{cardOnFile}</span>
               </div>
             )}
           </div>
@@ -1619,6 +1638,12 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
                   maxLength={120}
                 />
               )}
+              {(user?.email || email.trim()) && (
+                <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: '0.78rem', color: 'var(--ink-soft)', marginTop: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={marketingOk} onChange={(e) => setMarketingOk(e.target.checked)} style={{ marginTop: 2, flexShrink: 0 }} />
+                  <span>{t('fo_optin', { shop: shop.name })}</span>
+                </label>
+              )}
               <textarea
                 className="input"
                 style={{ marginTop: 8, minHeight: 62, resize: 'vertical' }}
@@ -1774,12 +1799,51 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
             </div>
           )}
 
+          {guarantee && (
+            <div className="panel" style={{ marginTop: 14 }}>
+              <h3 style={{ marginBottom: 6 }}>💳 {t('gk_title')}</h3>
+              <p style={{ fontSize: '0.84rem', color: 'var(--ink-soft)', marginBottom: 10 }}>{t('gk_sub', { shop: shop.name })}</p>
+              <div className="receipt-rows" style={{ marginBottom: 10 }}>
+                <div className="quote-line"><span>{t('gk_now')}</span><b>{money(0, lang)}</b></div>
+                <div className="quote-line"><span>{t('gk_free', { h: guarantee.freeUntilHours })}</span><b>{money(0, lang)}</b></div>
+                {guarantee.lateCents > 0 && <div className="quote-line"><span>{t('gk_late', { h: guarantee.freeUntilHours })}</span><b>{money(guarantee.lateCents, lang)}</b></div>}
+                <div className="quote-line"><span>{t('gk_noshow')}</span><b>{money(guarantee.noShowCents, lang)}</b></div>
+              </div>
+              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: '0.82rem', lineHeight: 1.45, cursor: 'pointer' }}>
+                <input type="checkbox" checked={cardTerms} disabled={stripeGuarantee && cardTerms} onChange={(e) => setCardTerms(e.target.checked)} style={{ marginTop: 3, flexShrink: 0 }} />
+                <span lang={termsLang}>{guaranteeText(termsLang, shop.name, guarantee)}</span>
+              </label>
+            </div>
+          )}
+          {guarantee && (stripeGuarantee ? (
+            cardTerms && (
+              <StripeCheckout
+                key="guarantee"
+                guarantee
+                publishableKey={stripeKey}
+                bookingIds={[hold!.bookingId, ...extraHolds.map((h) => h.bookingId)]}
+                onPaid={(reference: string) => setConfirmed({ reference })}
+                onHeld={(until: number) => setHold((h) => (h ? { ...h, holdExpiresAt: until } : h))}
+                onExpired={() => {
+                  setHold(null);
+                  setHold2(null);
+                  setGroupHolds([]);
+                  setExpired(true);
+                  setStep(1);
+                }}
+              />
+            )
+          ) : (
+            <PayMethod key="guarantee" cardOnly amountCents={0} onChange={setPay} />
+          ))}
+
           {hold && !atSalon && dueOf(hold) + extrasDue > 0 && (
             stripeLive ? (
               <StripeCheckout
                 publishableKey={stripeKey}
                 bookingIds={[hold.bookingId, ...extraHolds.map((h) => h.bookingId)]}
                 onPaid={(reference: string) => setConfirmed({ reference })}
+                onHeld={(until: number) => setHold((h) => (h ? { ...h, holdExpiresAt: until } : h))}
                 onExpired={() => {
                   setHold(null);
                   setHold2(null);
@@ -1819,7 +1883,7 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
               >
                 {holding ? '…' : `${t('continue')} →`}
               </button>
-            ) : stripeLive ? (
+            ) : stripeLive || stripeGuarantee ? (
               // Stripe's own form carries the pay button; a second one here
               // would be a button that charges nobody.
               null
@@ -1827,7 +1891,7 @@ function BookFlowInner({ shop }: { shop: ShopInfo }) {
               <button
                 className="btn btn-primary"
                 style={{ flex: 1 }}
-                disabled={!atSalon && dueOf(hold) + extrasDue > 0 && !pay}
+                disabled={guarantee ? !cardTerms || pay?.method !== 'card' : !atSalon && dueOf(hold) + extrasDue > 0 && !pay}
                 onClick={() => void confirm()}
               >
                 {atSalon ? '🏪' : '💳'}{' '}

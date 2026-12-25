@@ -46,6 +46,14 @@ function secret(): string {
 
 const sign = (payload: string) => createHmac('sha256', secret()).update(payload).digest('base64url');
 
+/** Signed links in emails (unsubscribe): proves we wrote the address, without a login. */
+export const signLink = (value: string): string => sign(`link:${value}`);
+export function linkSignatureOk(value: string, sig: string): boolean {
+  const want = Buffer.from(signLink(value));
+  const got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+
 /**
  * Ties a session to the password it was opened with: change or reset the
  * password and every other signed-in device is signed out.

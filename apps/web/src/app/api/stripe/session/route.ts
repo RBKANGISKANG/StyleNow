@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { originFor, settle, stripe, stripeConfigured } from '@/lib/stripe-server';
+import { originFor, settle, settleCardHold, stripe, stripeConfigured } from '@/lib/stripe-server';
 import { allShops, dueOnlineCents, extendHold, getBooking, HoldExpired, type Booking } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
     // slow-but-genuine payer isn't charged for a seat the engine already
     // gave away.
     for (const id of ids) extendHold(id, (expiresAtSec + HOLD_BUFFER_MINUTES * 60) * 1000);
-    return NextResponse.json({ clientSecret: session.client_secret, sessionId: session.id });
+    return NextResponse.json({ clientSecret: session.client_secret, sessionId: session.id, holdExpiresAt: (expiresAtSec + HOLD_BUFFER_MINUTES * 60) * 1000 });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
@@ -128,9 +128,9 @@ export async function GET(req: NextRequest) {
   const redirect = req.nextUrl.searchParams.get('redirect') === '1';
   try {
     const session = await stripe().checkout.sessions.retrieve(id, {
-      expand: ['payment_intent.payment_method'],
+      expand: ['payment_intent.payment_method', 'setup_intent.payment_method'],
     });
-    const out = await settle(session);
+    const out = session.mode === 'setup' ? await settleCardHold(session) : await settle(session);
     if (redirect) {
       // Stripe sends the guest back here; hand them on to their own bookings,
       // which is where the confirmed seat now is.

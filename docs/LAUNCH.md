@@ -16,6 +16,8 @@ The server build (`npm run build && npm run start` in `apps/web`) is the real pr
 | `STYLENOW_REMINDER_HOURS` | optional | Reminder lead time, default 24 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | "Sign in with Google". Google Cloud Console → APIs & Services → Credentials → OAuth client (Web). Authorised redirect URI: `https://<your site>/api/auth/google/callback`. The button appears only when both are set. |
 | `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | for payments | Stripe keys. Webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `account.updated`. Enable Connect → **Custom** accounts. |
+| `STYLENOW_FOLLOWUP_HOURS` | optional | When review requests and "we miss you" emails may go out, Berlin time. Default `9-19` |
+| `STYLENOW_REVIEW_AFTER_HOURS` | optional | How long after the visit the review request goes out. Default 2 |
 
 Leave `NEXT_PUBLIC_BACKEND` unset on a server deployment (the default is the server). Static builds set it to `local`.
 
@@ -43,6 +45,32 @@ It signs up a salon with a test IBAN, completes payout setup with Stripe's test 
 
 `GET /api/admin/outbox` (with the admin key) lists the last 200 attempts and whether each was sent.
 
+- Guest: no-show or late-cancellation fee charged / declined / given back.
+- Guest, only with consent (tick box at checkout or marketing consent in the account): review request ~2 h after the visit (at most every 90 days per business) and, if the business switches it on, "we miss you" after 4–52 weeks. Each has a one-click unsubscribe; the server checks every 10 minutes.
+
+## Card guarantee (no-show protection)
+
+Dashboard → Shop → **Protection against no-shows** (off by default). Guests who choose "pay at the salon" then leave a card with Stripe; nothing is charged at booking.
+
+- Fees come from the business's own policy at the moment of booking, are shown before the card form, and the agreed wording is stored with the booking.
+- Marking a no-show (only possible after the appointment has started) or a late cancellation charges the fee. A completed visit, a cancellation in time or a cancellation by the business deletes the card without a charge.
+- Declined card: the business can try again or waive the fee. Charged fee: the owner can give it back.
+- No answer from Stripe: the server asks again after 10 minutes with the same key, so nobody is charged twice.
+- A charged fee currently stays with the platform. **Have a lawyer check the guarantee wording and the fee amounts before switching this on for real guests** (consumer law limits flat-rate damages).
+- `STRIPE_API_BASE` is for tests only and ignored with live keys.
+
+## Calendar links
+
+Dashboard → Shop → **Calendar on your phone** (whole business, owner) and My day (own appointments, team). One-way: StyleNow → Apple / Google / Outlook. The address is the key; "Create a new link" ends the old one. Google refreshes subscribed calendars slowly (up to a day).
+
+## Booking button for a business's website
+
+Dashboard → Shop → booking link → **Booking button for your website**: a snippet that loads `/embed.js` and draws a link, or a plain HTML link where scripts are not allowed. Bookings through it count as the business's own.
+
+## Not built: card terminal and certified cash register
+
+Both need hardware, contracts and certification (Germany: TSE under the KassenSichV). Businesses keep their existing till and terminal; at checkout they mark a visit as paid in cash or by card.
+
 ## Commission rule (built in)
 
 - First 6 months on the platform: no commission (plus 1 month for every business a salon brings in, and 1 welcome month for the newcomer).
@@ -51,6 +79,7 @@ It signs up a salon with a test IBAN, completes payout setup with Stripe's test 
 - **Your customers stay yours** (platform switch, on by default — Admin → "Own customers stay free"): a customer whose *first* booking at a salon came through its own link, QR code or its own entry never costs that salon commission, however they book later. The same customer still brings commission at *other* businesses they find on StyleNow. Customers are recognised by device, phone number or email. The decision is fixed on each booking when it is made, so switching the rule later never changes past bookings.
 - Card payments: Stripe's fee (1.5 % + €0.25) is deducted from the payout at cost; each side pays it on its own share.
 - The bookkeeping export (Dashboard → Revenue → CSV) shows per booking whose customer it was ("Own customer" / "StyleNow") and StyleNow's share.
+- Cancelling a StyleNow booking and entering the same guest again (same phone, email or device; or same name and service) within 14 days keeps the commission. The admin shows per business how many StyleNow bookings it called off or never closed.
 - The Prime extra is split 50/50.
 - Commission on visits paid at the salon is deducted from the salon's next payout; the admin shows what is still open per salon.
 
