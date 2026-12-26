@@ -117,6 +117,24 @@ Entries made earlier stay stored and come back when the switch is turned on. Ask
 
 The terms state what the software does. When a money rule changes, change the text and raise `PARTNER_TERMS_VERSION` in `apps/web/src/lib/legal.ts`.
 
+## Booking fee for customers: off
+
+Admin → "Booking fee for customers" is **off** by default. The amount is set there too (€0.50 to €5.00, €1.50 to start with). Once it is on:
+
+- only customers StyleNow brought pay it, once per booking (a pair, a group or a series is one booking). The salon's own link and QR code, its own entries and its own customers stay free, and so does a visit that costs nothing;
+- it is always paid online, also when the visit is paid at the salon, and no seat is confirmed without it;
+- customers see it on the salon's page, beside the times, as its own line in the total, on `/pricing` and in the terms. These texts follow the switch by themselves;
+- it is fixed when the seat is held: changing the amount never touches existing bookings, and moving an appointment costs no new fee;
+- the salon cancels: the customer gets it back. The customer cancels or does not turn up: StyleNow keeps it;
+- it is StyleNow's own money, VAT included. It is not part of the salon's price, reports, payout or commission. Admin shows the sum per period.
+
+Before switching it on:
+
+- have a lawyer check the customer terms (section 4), above all that the fee is kept when the customer cancels;
+- have the lawyer look at how prices are shown too (Preisangabenverordnung): lists show the salon's price, with the fee named beside it and added in the total;
+- make sure the bookkeeping covers it: StyleNow is the seller of this fee and owes the VAT on it;
+- make one real booking with it through Stripe, and cancel it as the salon.
+
 ## Commission: off (StyleNow is free for businesses)
 
 The platform switch Admin → "Commission for businesses" is **off** by default: no commission on any booking. StyleNow still earns its half of the Prime extra, half of paid no-show fees and unused gift cards.

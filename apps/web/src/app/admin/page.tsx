@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money, dateOf } from '@/lib/format';
 import { addDays, todayIso } from '@/core/time';
-import { COMMISSION_NOTICE_DAYS, PLATFORM_COMMISSION_PCT, type ShopApplication } from '@/core/store';
+import { BOOKING_FEE_MAX_CENTS, BOOKING_FEE_MIN_CENTS, COMMISSION_NOTICE_DAYS, PLATFORM_COMMISSION_PCT, type ShopApplication } from '@/core/store';
 import { useConfirm } from '@/components/ConfirmDialog';
 import {
   adminKey,
@@ -20,6 +20,7 @@ import {
   apiAdminDecide,
   apiAdminOverview,
   apiAdminSetPaused,
+  apiAdminSetBookingFee,
   apiAdminSetCommission,
   apiAdminSetGermanCash,
   apiAdminSetOwnCustomersFree,
@@ -98,6 +99,8 @@ export default function AdminPage() {
   const [ownFree, setOwnFree] = useState(true);
   const [germanCash, setGermanCash] = useState(false);
   const [commissionFrom, setCommissionFrom] = useState<string | null>(null);
+  const [feeOn, setFeeOn] = useState(false);
+  const [feeCents, setFeeCents] = useState(0);
   const [selected, setSelected] = useState<Selected>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,6 +126,8 @@ export default function AdminPage() {
       setOwnFree(s.ownCustomersFree);
       setGermanCash(s.germanCash);
       setCommissionFrom(s.commissionFrom);
+      setFeeOn(s.bookingFeeOn);
+      setFeeCents(s.bookingFeeCents);
       setError(null);
     } catch (e) {
       onError(e);
@@ -313,6 +318,27 @@ export default function AdminPage() {
         </span>
       </label>
 
+      <div className="adm-require adm-booking-fee panel">
+        <label className="switch">
+          <input
+            type="checkbox"
+            aria-label={t('adm_bf')}
+            checked={feeOn}
+            disabled={busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(() => apiAdminSetBookingFee({ on }));
+            }}
+          />
+          <span className="knob" />
+        </label>
+        <span style={{ flex: 1 }}>
+          <b>{t('adm_bf')}</b>
+          <span className="adm-muted"> — {t(feeOn ? 'adm_bf_on' : 'adm_bf_off', { fee: money(feeCents, lang) })}</span>
+        </span>
+        {feeCents > 0 && <FeeAmount key={feeCents} cents={feeCents} busy={busy} onSave={(cents) => void act(() => apiAdminSetBookingFee({ cents }))} />}
+      </div>
+
       {!needsKey && <p className="adm-muted adm-note">ℹ️ {t('adm_local_note')}</p>}
       {error && <div className="alert">{errorText(error)}</div>}
 
@@ -437,6 +463,7 @@ export default function AdminPage() {
           <div className="stat-tile"><div className="lbl">{t('adm_s_volume')}</div><div className="val">{money(overview.totals.volumeCents, lang)}</div></div>
           <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: pctToday(commissionFrom) })}</div><div className="val">{money(overview.totals.commissionCents, lang)}</div></div>
           <div className="stat-tile"><div className="lbl">{t('adm_s_fees')}</div><div className="val">{money(overview.totals.feeCents, lang)}</div></div>
+          <div className="stat-tile"><div className="lbl">{t('adm_s_bf')}</div><div className="val">{money(overview.totals.bookingFeeCents, lang)}</div></div>
           {overview.breakage && <div className="stat-tile"><div className="lbl">{t('adm_s_breakage')}</div><div className="val">{money(overview.breakage.cents, lang)}</div></div>}
           <div className="stat-tile"><div className="lbl">{t('adm_s_live')}</div><div className="val">{liveCount}</div></div>
           <div className="stat-tile"><div className="lbl">{t('adm_s_pending')}</div><div className="val">{pending.length}</div></div>
@@ -444,6 +471,23 @@ export default function AdminPage() {
       )}
       {dialog}
     </div>
+  );
+}
+
+/** The amount in euros; saved with Enter or when the field is left, and only if it is one the engine takes. */
+function FeeAmount({ cents, busy, onSave }: { cents: number; busy: boolean; onSave: (cents: number) => void }) {
+  const { t, lang } = useI18n();
+  const [text, setText] = useState((cents / 100).toFixed(2).replace('.', lang === 'de' ? ',' : '.'));
+  const next = Math.round(Number(text.trim().replace(',', '.')) * 100);
+  const ok = next >= BOOKING_FEE_MIN_CENTS && next <= BOOKING_FEE_MAX_CENTS;
+  const save = () => {
+    if (ok && next !== cents) onSave(next);
+  };
+  return (
+    <label className="adm-muted" style={{ display: 'grid', gap: 4, justifyItems: 'end' }}>
+      <input className="input" style={{ width: 90, textAlign: 'right' }} inputMode="decimal" value={text} disabled={busy} aria-invalid={!ok} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <span style={ok ? undefined : { color: 'var(--danger)' }}>{t('adm_bf_amount', { min: money(BOOKING_FEE_MIN_CENTS, lang), max: money(BOOKING_FEE_MAX_CENTS, lang) })}</span>
+    </label>
   );
 }
 

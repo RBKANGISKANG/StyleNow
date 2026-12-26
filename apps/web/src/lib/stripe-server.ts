@@ -31,6 +31,10 @@ import {
   HoldExpired,
   markStripeRefunded,
   recordStripeCharge,
+  recordBookingFeePaid,
+  releaseBookingFee,
+  markBookingFeeRefunded,
+  bookingFeeRefundsDue,
   setPayoutAccount,
   oweCommission,
   preparePayout,
@@ -103,6 +107,7 @@ export function originFor(req: Request): string {
  */
 export async function refundThroughStripe(bookingId: string): Promise<number> {
   if (!stripeConfigured()) return 0;
+  await refundBookingFee(bookingId);
   const b = getBooking(bookingId);
   if (!b?.stripe?.paymentIntentId) return 0;
   const cents = stripeRefundableCents(bookingId);
@@ -119,6 +124,48 @@ export async function refundThroughStripe(bookingId: string): Promise<number> {
     unmarkStripeRefunded(bookingId, cents);
     return 0;
   }
+}
+
+/**
+ * Send StyleNow's booking fee back when the engine released it. Never throws:
+ * without an answer it stays "refund_due" and the sweep asks again with the
+ * same key, so it goes out exactly once.
+ */
+async function refundBookingFee(bookingId: string): Promise<void> {
+  const f = getBooking(bookingId)?.bookingFee;
+  if (f?.status !== 'refund_due' || !f.paymentIntentId) return;
+  try {
+    await stripe().refunds.create(
+      { payment_intent: f.paymentIntentId, amount: f.cents, metadata: { bookingId, kind: 'booking_fee' } },
+      { idempotencyKey: `booking-fee-refund-${bookingId}` },
+    );
+    markBookingFeeRefunded(bookingId);
+  } catch {
+    // stays due
+  }
+}
+
+/** The same basket was paid in a second checkout (two tabs): give that whole payment back. Throws, so Stripe's webhook asks again. */
+async function refundDuplicate(session: Stripe.Checkout.Session, paymentIntentId: string): Promise<void> {
+  await stripe().refunds.create({ payment_intent: paymentIntentId, metadata: { kind: 'duplicate' } }, { idempotencyKey: `refund-duplicate-${session.id}` });
+}
+
+/** StyleNow's booking fee as its own line in Stripe's form. */
+export function bookingFeeLine(cents: number, lang: 'de' | 'en'): Stripe.Checkout.SessionCreateParams.LineItem {
+  const de = lang === 'de';
+  return {
+    quantity: 1,
+    price_data: {
+      currency: 'eur',
+      unit_amount: cents,
+      product_data: { name: de ? 'StyleNow Buchungsgebühr' : 'StyleNow booking fee', description: de ? 'inkl. MwSt.' : 'incl. VAT' },
+    },
+  };
+}
+
+/** A finished Checkout Session, whichever kind it was. */
+export function settleSession(session: Stripe.Checkout.Session) {
+  return session.mode === 'setup' || session.metadata?.kind === 'card_hold' ? settleCardHold(session) : settle(session);
 }
 
 /**
@@ -175,12 +222,17 @@ export async function settle(session: Stripe.Checkout.Session): Promise<{
     const intent = typeof pi === 'string' ? null : pi;
     const pm = intent && typeof intent.payment_method !== 'string' ? intent.payment_method : null;
     const { method, label } = labelForCharge(pm);
+    // Only the booking fee was paid here; the visit itself is paid at the salon.
+    const feeOnly = session.metadata?.kind === 'booking_fee';
     const payment = {
-      method: (METHODS.includes(method as PaymentMethod) ? method : 'card') as PaymentMethod,
+      method: (feeOnly ? 'at_salon' : METHODS.includes(method as PaymentMethod) ? method : 'card') as PaymentMethod,
       label: label.slice(0, 40),
     };
     const paymentIntentId = typeof pi === 'string' ? pi : (intent?.id ?? '');
-    for (const id of ids) {
+    // First of all, whatever order the seats came in: a party's fee hangs on one of them.
+    const duplicate = ids.map((id) => recordBookingFeePaid(id, { sessionId: session.id, paymentIntentId })).includes(false);
+    if (duplicate) await refundDuplicate(session, paymentIntentId);
+    for (const id of duplicate ? [] : ids) {
       const b = getBooking(id);
       if (!b) continue;
       const chargedCents = amounts[id] ?? 0;
@@ -188,7 +240,7 @@ export async function settle(session: Stripe.Checkout.Session): Promise<{
       // one chair cannot reach further than that chair's money. Idempotent
       // per session inside recordStripeCharge itself, so a redundant settle()
       // call for the same session cannot overwrite this with a live figure.
-      recordStripeCharge(id, { sessionId: session.id, paymentIntentId, chargedCents });
+      if (!feeOnly) recordStripeCharge(id, { sessionId: session.id, paymentIntentId, chargedCents });
       try {
         confirmBooking(id, payment);
       } catch (e) {
@@ -216,6 +268,9 @@ export async function settle(session: Stripe.Checkout.Session): Promise<{
             }
           }
         }
+        // No booking came of it, so StyleNow's own fee goes back too.
+        releaseBookingFee(id);
+        await refundBookingFee(id);
       }
     }
   }
@@ -295,39 +350,56 @@ export async function releaseWaitingPayouts(shopId: string): Promise<void> {
 // ---- card on file: guarantee now, charge only a no-show or a late cancellation ----------
 
 /**
- * A finished "setup" session: remember the card on every seat and confirm the
- * bookings as pay-at-the-salon. Idempotent like settle(), for the same reasons.
+ * A finished card guarantee: remember the card on every seat and confirm the
+ * bookings as pay-at-the-salon. It is a "setup" session, or a "payment" one
+ * when the booking fee is paid with the same card in the same step. Idempotent like settle(), for the same reasons.
  */
 export async function settleCardHold(session: Stripe.Checkout.Session): Promise<{ status: string; paid: boolean; bookingIds: string[]; reference: string }> {
   const ids = (session.metadata?.bookingIds ?? '').split(',').filter(Boolean);
   const lang = session.metadata?.lang === 'en' ? 'en' : 'de';
-  const done = session.status === 'complete';
-  if (done) {
+  const done = session.status === 'complete' && (session.mode === 'setup' || session.payment_status === 'paid');
+  if (done && session.mode === 'payment') {
+    const pi = typeof session.payment_intent === 'string' ? await stripe().paymentIntents.retrieve(session.payment_intent, { expand: ['payment_method'] }) : session.payment_intent;
+    const pm = pi && typeof pi.payment_method === 'object' ? pi.payment_method : null;
+    let mine = true;
+    for (const id of ids) if (pi && !recordBookingFeePaid(id, { sessionId: session.id, paymentIntentId: pi.id })) mine = false;
+    if (pi && !mine) await refundDuplicate(session, pi.id);
+    else if (pi) await holdCard(session, ids, lang, pm);
+    // Whatever did not become a booking gets its fee back.
+    for (const id of ids) {
+      if (getBooking(id)?.status !== 'confirmed') releaseBookingFee(id);
+      await refundBookingFee(id);
+    }
+  } else if (done) {
     const si = typeof session.setup_intent === 'string' ? await stripe().setupIntents.retrieve(session.setup_intent, { expand: ['payment_method'] }) : session.setup_intent;
     const pm = si && typeof si.payment_method === 'object' ? si.payment_method : null;
-    const customerId = typeof session.customer === 'string' ? session.customer : (session.customer?.id ?? '');
-    if (pm && customerId && si?.status === 'succeeded') {
-      const label = labelForCharge(pm).label;
-      let used = false;
-      for (const id of ids) {
-        const b = getBooking(id);
-        if (!b) continue;
-        try {
-          if (b.status !== 'confirmed') {
-            const shopName = shopById(b.shopId)?.name ?? 'StyleNow';
-            recordCardOnFile(id, { label, customerId, paymentMethodId: pm.id, consentText: guaranteeText(lang, shopName, guaranteeOf(id) ?? guaranteeFees(b)) });
-            confirmBooking(id, { method: 'at_salon', label: label.slice(0, 40) });
-          }
-          if (getBooking(id)?.cardOnFile?.paymentMethodId === pm.id) used = true;
-        } catch {
-          // the hold lapsed in the meantime: no booking, and the card is dropped below
-        }
-      }
-      if (!used && !ids.some((id) => getBooking(id)?.status === 'confirmed')) await deleteCard(pm.id);
-    }
+    if (si?.status === 'succeeded') await holdCard(session, ids, lang, pm);
   }
   const first = ids.map((i) => getBooking(i)).find((b) => b?.status === 'confirmed');
   return { status: String(session.status ?? 'open'), paid: Boolean(first), bookingIds: ids, reference: first?.reference ?? '' };
+}
+
+/** Put the saved card on every seat and make the bookings firm; drop the card if none came about. */
+async function holdCard(session: Stripe.Checkout.Session, ids: string[], lang: 'de' | 'en', pm: Stripe.PaymentMethod | null): Promise<void> {
+  const customerId = typeof session.customer === 'string' ? session.customer : (session.customer?.id ?? '');
+  if (!pm || !customerId) return;
+  const label = labelForCharge(pm).label;
+  let used = false;
+  for (const id of ids) {
+    const b = getBooking(id);
+    if (!b) continue;
+    try {
+      if (b.status !== 'confirmed') {
+        const shopName = shopById(b.shopId)?.name ?? 'StyleNow';
+        recordCardOnFile(id, { label, customerId, paymentMethodId: pm.id, consentText: guaranteeText(lang, shopName, guaranteeOf(id) ?? guaranteeFees(b)) });
+        confirmBooking(id, { method: 'at_salon', label: label.slice(0, 40) });
+      }
+      if (getBooking(id)?.cardOnFile?.paymentMethodId === pm.id) used = true;
+    } catch {
+      // the hold lapsed in the meantime: no booking, and the card is dropped below
+    }
+  }
+  if (!used && !ids.some((id) => getBooking(id)?.status === 'confirmed')) await deleteCard(pm.id);
 }
 
 async function deleteCard(paymentMethodId: string): Promise<void> {
@@ -437,4 +509,5 @@ export async function sweepCards(): Promise<void> {
     await sendPayout(p.bookingId);
   }
   for (const b of bookingsWithStaleCards()) await dropUnneededCard(b.id);
+  for (const id of bookingFeeRefundsDue()) await refundBookingFee(id);
 }

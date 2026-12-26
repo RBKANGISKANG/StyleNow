@@ -428,6 +428,88 @@ async function main() {
   check('…that only ever leads to a web page', (await tryCode(code.replace(/data-url="[^"]*"/, 'data-url="javascript:alert(1)"'))) === null);
   await br.close();
 
+  // ---- StyleNow's booking fee, through Stripe
+  {
+    const sessions = () => stripe.requests.filter((r) => r.path === '/v1/checkout/sessions');
+    const lines = () => Object.entries(sessions().at(-1).p).filter(([k]) => k.endsWith('[unit_amount]')).map(([, v]) => Number(v));
+    const feeBack = (sessionId) => stripe.refunds.filter((r) => r.payment_intent === stripe.sessions.get(sessionId).payment_intent?.id);
+    const checkout = (g, ids, extra = {}) => call(g.dev, '/api/stripe/session', 'POST', { bookingIds: ids, lang: 'de', ...extra });
+    const comeBack = (g, sessionId) => call(g.dev, `/api/stripe/session?id=${sessionId}`);
+    await admin('/api/admin/settings', 'PATCH', { bookingFeeOn: true, bookingFeeCents: 150 });
+
+    // with the card guarantee: one form that charges the fee and keeps the card
+    const f1 = guest(), y1 = await hold(f1);
+    check('fee + guarantee: the hold names both', y1.h.bookingFeeCents === 150 && y1.h.guarantee?.noShowCents > 0, JSON.stringify([y1.h.bookingFeeCents, y1.h.guarantee]));
+    check('fee + guarantee: the fee-only form is not a way around the card', (await checkout(f1, [y1.id], { atSalon: true })).status === 402);
+    const g1 = await setup(f1, [y1.id]);
+    check('fee + guarantee: Stripe charges exactly the fee and may keep the card', g1.ok && sessions().at(-1).p.mode === 'payment' && lines().join() === '150' && sessions().at(-1).p['payment_intent_data[setup_future_usage]'] === 'off_session' && Boolean(sessions().at(-1).p.customer), JSON.stringify(sessions().at(-1).p));
+    await comeBack(f1, g1.j.sessionId);
+    check('…an unpaid form confirms nothing', (await mine(f1.dev, y1.id))?.status !== 'confirmed');
+    stripe.saveCard(g1.j.sessionId);
+    await comeBack(f1, g1.j.sessionId);
+    let v = await mine(f1.dev, y1.id);
+    check('…paid: the booking stands, the visit itself is unpaid, the card is on file', v?.status === 'confirmed' && v.paidCents === 0 && /4242/.test(v.cardLabel ?? '') && v.bookingFee?.cents === 150 && !v.bookingFee.refunded, JSON.stringify(v));
+    const fm = await until(() => box.to(f1.email).find((m) => m.text.includes('Buchungsgebühr')));
+    check('…and the confirmation email names the fee', /Buchungsgebühr \(online bezahlt\): 1,50/.test(fm?.text ?? ''), fm?.text);
+
+    await settings({ cardHold: false });
+    // paid at the salon: only the fee online
+    const f2 = guest(), y2 = await hold(f2);
+    const direct = await call(f2.dev, `/api/bookings/${y2.id}/confirm`, 'POST', { deviceId: f2.dev, payment: { method: 'at_salon', label: 'x' }, feeLabel: 'Visa ····1' });
+    check('fee: no booking without paying it, and a made-up card does not count', direct.status === 402 && direct.j.error === 'booking_fee_required', JSON.stringify(direct.j));
+    const g2 = await checkout(f2, [y2.id], { atSalon: true });
+    check('pay at the salon: Stripe asks for the fee only', g2.ok && lines().join() === '150', JSON.stringify(g2.j));
+    const g2b = await checkout(f2, [y2.id]);
+    check('pay online: the visit and the fee are two lines', g2b.ok && lines().join() === `${y2.h.quote.totalCents},150`, lines().join());
+    stripe.saveCard(g2.j.sessionId);
+    await comeBack(f2, g2.j.sessionId);
+    v = await mine(f2.dev, y2.id);
+    check('…the booking stands, the visit is paid at the salon', v?.status === 'confirmed' && v.paidCents === 0 && v.payment?.method === 'at_salon' && v.bookingFee?.cents === 150, JSON.stringify(v));
+    stripe.saveCard(g2b.j.sessionId);
+    await comeBack(f2, g2b.j.sessionId);
+    await comeBack(f2, g2b.j.sessionId);
+    check('paid again in a second tab: that whole payment goes back, once', feeBack(g2b.j.sessionId).length === 1 && feeBack(g2b.j.sessionId)[0].amount === null && feeBack(g2.j.sessionId).length === 0, JSON.stringify(stripe.refunds.slice(-3)));
+
+    // the salon cancels while Stripe does not answer: nothing is lost, and it goes back once
+    stripe.mode = 'no_refund';
+    await status(y2.id, 'cancelled_by_shop');
+    await sleep(300);
+    check('the salon cancels, Stripe is down: not refunded yet', feeBack(g2.j.sessionId).length === 0);
+    stripe.mode = 'ok';
+    await until(() => feeBack(g2.j.sessionId).length > 0, 15000);
+    await sleep(900);
+    const r2 = feeBack(g2.j.sessionId);
+    check('…it is sent as soon as Stripe answers, exactly once', r2.length === 1 && r2[0].amount === 150, JSON.stringify(r2));
+    check('…and the guest sees it', (await mine(f2.dev, y2.id)).bookingFee?.refunded === true);
+
+    // paid online, the guest cancels in time: the visit is refunded, the fee is not
+    const f3 = guest(), y3 = await hold(f3);
+    const g3 = await checkout(f3, [y3.id]);
+    stripe.saveCard(g3.j.sessionId);
+    await comeBack(f3, g3.j.sessionId);
+    v = await mine(f3.dev, y3.id);
+    check('pay online: the salon sees its own price only', v?.status === 'confirmed' && v.paidCents === y3.h.quote.totalCents, JSON.stringify(v));
+    await call(f3.dev, `/api/bookings/${y3.id}/cancel`, 'POST', { deviceId: f3.dev, preview: false });
+    await until(() => feeBack(g3.j.sessionId).length > 0);
+    check('the guest cancels: the visit goes back, the fee stays', feeBack(g3.j.sessionId).map((r) => r.amount).join() === String(y3.h.quote.totalCents) && (await mine(f3.dev, y3.id)).bookingFee?.refunded === false, JSON.stringify(feeBack(g3.j.sessionId)));
+    const km = await until(() => box.to(f3.email).find((m) => m.text.includes('nicht erstattet')));
+    check('…and the email says so', Boolean(km), JSON.stringify(box.to(f3.email).map((m) => m.subject)));
+
+    // paid too late: no booking, all money back
+    const f4 = guest(), y4 = await hold(f4);
+    const g4 = await checkout(f4, [y4.id]);
+    await moveTo(now() + 2 * HOUR);
+    stripe.saveCard(g4.j.sessionId);
+    await comeBack(f4, g4.j.sessionId);
+    check('paid after the seat was gone: visit and fee both go back', (await mine(f4.dev, y4.id))?.status !== 'confirmed' && feeBack(g4.j.sessionId).reduce((n, r) => n + r.amount, 0) === y4.h.quote.totalCents + 150, JSON.stringify(feeBack(g4.j.sessionId)));
+
+    // the salon's own link: nothing to pay to StyleNow
+    const f5 = guest(), y5 = await hold(f5, { source: 'salon_link' });
+    check("the salon's own link: no fee, and paying at the salon needs no card", y5.h.bookingFeeCents === 0 && (await call(f5.dev, `/api/bookings/${y5.id}/confirm`, 'POST', { deviceId: f5.dev, payment: { method: 'at_salon', label: 'x' } })).ok);
+    await admin('/api/admin/settings', 'PATCH', { bookingFeeOn: false });
+    check('switched off: new bookings carry no fee', (await hold(guest())).h.bookingFeeCents === 0);
+  }
+
   if (process.env.STRIPE_MOCK_URL) check(`all ${stripe.requests.length} Stripe requests match Stripe's official API description`, stripe.invalid.length === 0, stripe.invalid.slice(0, 3).join(' || '));
   else console.log('NOTE Stripe requests not validated (set STRIPE_MOCK_URL to a running stripe-mock)');
 }

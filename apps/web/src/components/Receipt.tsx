@@ -45,6 +45,8 @@ export interface ReceiptData {
   paidCents: number;
   refundedCents: number;
   tipCents: number;
+  /** what the customer paid StyleNow, a different seller: named here, but never part of the salon's receipt */
+  bookingFee?: { cents: number; refunded: boolean } | null;
   staffName: string | null;
   /** masked payment label ("Visa ····4242"); null = settled at the salon */
   paidVia?: string | null;
@@ -84,6 +86,12 @@ export function Receipt({ data, onClose }: { data: ReceiptData; onClose: () => v
   }, [onClose]);
 
   const netCents = data.totalCents - data.vatCents;
+  const fee = data.bookingFee;
+  const feeText = !fee
+    ? ''
+    : fee.refunded
+      ? t('bf_back', { fee: money(fee.cents, lang) })
+      : t('bf_receipt', { fee: money(fee.cents, lang), vat: money(Math.round((fee.cents * 19) / 119), lang) });
 
   // Machine-made quote lines (package, membership, birthday) carry an i18n
   // key and localise on the printed sheet too.
@@ -111,6 +119,7 @@ export function Receipt({ data, onClose }: { data: ReceiptData; onClose: () => v
       ...(data.paidVia ? [`${t('paid_via')}: ${data.paidVia}`] : []),
       ...(data.tipCents > 0 ? [`${t('rc_tip')}: ${money(data.tipCents, lang)}`] : []),
       ...(data.refundedCents > 0 ? [`${t('rc_refunded')}: ${money(data.refundedCents, lang)}`] : []),
+      feeText,
     ];
     return lines.filter((l) => l !== '').join('\n');
   };
@@ -210,6 +219,7 @@ export function Receipt({ data, onClose }: { data: ReceiptData; onClose: () => v
           </tfoot>
         </table>
 
+        {feeText && <p className="rc-note rc-fee">{feeText}</p>}
         <p className="rc-note">{t('rc_keep_note')}</p>
 
         <ERechnung data={data} billing={billing} />

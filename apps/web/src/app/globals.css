@@ -3896,7 +3896,9 @@ body, .panel, .shop-card, .svc-row, .topbar, .bottom-nav, .input, .search, .chip
 .adm-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .adm-head h1 { font-family: var(--font-display); font-size: 1.6rem; }
 .adm-head-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bf-note { font-size: 0.82rem; color: var(--ink-soft); margin: 0 0 8px; }
 .adm-require { display: flex; align-items: center; gap: 12px; cursor: pointer; padding: 14px 18px; margin-bottom: 12px; }
+.adm-booking-fee { cursor: default; flex-wrap: wrap; }
 .adm-gate { max-width: 440px; margin: 40px auto; display: flex; flex-direction: column; gap: 10px; }
 .adm-gate-row { display: flex; gap: 8px; }
 .adm-gate-row .input { flex: 1; }

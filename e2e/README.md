@@ -15,6 +15,7 @@ service postgresql start
 
 # 3. the suites
 node e2e/money.mjs        # free for businesses by default; once switched on: 30 days' notice, six free months, own customers, ledger
+node e2e/booking-fee.mjs  # the customer's booking fee: admin switch and amount, who pays, pages, cancelling (platform-wide: run it alone on its server)
 node e2e/booking.mjs      # customer journey in the browser (book, pay at the salon / demo card, cancel) + booking API rules
 node e2e/cash.mjs         # cash functions of German salons: off by default, admin switch
 node e2e/auth.mjs         # accounts: register, session cookie, login, profile, password, GDPR export and delete

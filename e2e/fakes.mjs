@@ -34,7 +34,8 @@ export async function fakeStripe(port) {
     let m;
     if (req.method === 'POST' && url.pathname === '/v1/customers') return send(200, { id: id('cus'), object: 'customer' });
     if (req.method === 'POST' && url.pathname === '/v1/checkout/sessions') {
-      const x = { id: id('cs_test'), object: 'checkout.session', mode: p.mode, status: 'open', payment_status: 'no_payment_required', customer: p.customer ?? null, setup_intent: null, payment_intent: null, metadata: { kind: p['metadata[kind]'], bookingIds: p['metadata[bookingIds]'], lang: p['metadata[lang]'] } };
+      const x = { id: id('cs_test'), object: 'checkout.session', mode: p.mode, status: 'open', payment_status: 'no_payment_required', customer: p.customer ?? null, setup_intent: null, payment_intent: null, metadata: Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (k.startsWith('metadata[') ? [[k.slice(9, -1), v]] : []))) };
+      if (p.mode === 'payment') Object.assign(x, { payment_status: 'unpaid', amount: Object.keys(p).filter((k) => k.endsWith('[unit_amount]')).reduce((n, k) => n + Number(p[k]), 0) });
       x.client_secret = `${x.id}_secret`;
       s.sessions.set(x.id, x);
       return send(200, x);
@@ -42,6 +43,10 @@ export async function fakeStripe(port) {
     if ((m = url.pathname.match(/^\/v1\/checkout\/sessions\/([^/]+)$/)) && req.method === 'GET') {
       const x = s.sessions.get(m[1]);
       return x ? send(200, x) : send(404, { error: { type: 'invalid_request_error', message: 'No such session' } });
+    }
+    if ((m = url.pathname.match(/^\/v1\/payment_intents\/([^/]+)$/)) && req.method === 'GET') {
+      const x = s.intents.get(m[1]);
+      return x ? send(200, x) : send(404, { error: { type: 'invalid_request_error', message: 'No such payment_intent' } });
     }
     if (req.method === 'POST' && url.pathname === '/v1/payment_intents') {
       if (s.mode === 'decline') return send(402, { error: { type: 'card_error', code: 'card_declined', decline_code: 'insufficient_funds', message: 'Your card has insufficient funds.' } });
@@ -59,8 +64,10 @@ export async function fakeStripe(port) {
       return send(200, { id: m[1], object: 'payment_method' });
     }
     if (req.method === 'POST' && url.pathname === '/v1/refunds') {
-      const r = { id: id('re'), object: 'refund', status: 'succeeded', payment_intent: p.payment_intent };
-      s.refunds.push(r);
+      if (s.mode === 'no_refund') return send(500, { error: { type: 'api_error', message: 'try later' } });
+      const r = s.byKey.get(key) ?? { id: id('re'), object: 'refund', status: 'succeeded', payment_intent: p.payment_intent, amount: Number(p.amount) || null, kind: p['metadata[kind]'] };
+      if (!key || !s.byKey.has(key)) s.refunds.push(r);
+      if (key) s.byKey.set(key, r);
       return send(200, r);
     }
     // Every connected account is complete and may be paid at once.
@@ -88,12 +95,16 @@ export async function fakeStripe(port) {
     return send(404, { error: { type: 'invalid_request_error', message: `not faked: ${req.method} ${url.pathname}` } });
   });
   await new Promise((ok) => srv.listen(port, '127.0.0.1', ok));
-  /** The guest types a card into Stripe's form and presses "Save". */
+  /** The guest types a card into Stripe's form and presses "Save" (or "Pay"). */
   s.saveCard = (sessionId) => {
     const x = s.sessions.get(sessionId);
     const pm = { id: `pm_fake_${++s.n}`, object: 'payment_method', type: 'card', card: { brand: 'visa', last4: '4242', wallet: null } };
     x.status = 'complete';
-    x.setup_intent = { id: `seti_fake_${++s.n}`, object: 'setup_intent', status: 'succeeded', payment_method: pm };
+    if (x.mode === 'payment') {
+      x.payment_status = 'paid';
+      x.payment_intent = { id: `pi_fake_${++s.n}`, object: 'payment_intent', status: 'succeeded', amount: x.amount, payment_method: pm };
+      s.intents.set(x.payment_intent.id, x.payment_intent);
+    } else x.setup_intent = { id: `seti_fake_${++s.n}`, object: 'setup_intent', status: 'succeeded', payment_method: pm };
     return pm.id;
   };
   s.close = () => new Promise((ok) => { srv.closeAllConnections(); srv.close(ok); });

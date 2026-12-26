@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { confirmBooking, HoldExpired, type PaymentMethod, guaranteeFees, guaranteeOf, guaranteeText, recordCardOnFile, shopById } from '@/core/store';
+import { recordBookingFeePaid, confirmBooking, HoldExpired, type PaymentMethod, guaranteeFees, guaranteeOf, guaranteeText, recordCardOnFile, shopById } from '@/core/store';
 import { stripeConfigured } from '@/lib/stripe-server';
 import { ownBooking } from '@/app/api/_lib/guards';
 
@@ -49,6 +49,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!payment && own.booking.quote.totalCents > 0) {
     return NextResponse.json({ error: 'payment_required' }, { status: 400 });
   }
+  // Demo checkout only, like the card above: the fee is part of the made-up payment.
+  if (!stripeConfigured()) {
+    const label = typeof body?.feeLabel === 'string' ? body.feeLabel : payment && ONLINE_METHODS.includes(payment.method) ? payment.label : '';
+    if (label) recordBookingFeePaid(params.id, { label });
+  }
   try {
     const b = confirmBooking(params.id, payment);
     return NextResponse.json({ id: b.id, reference: b.reference, status: b.status, paidCents: b.paidCents });
@@ -57,6 +62,6 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       return NextResponse.json({ error: 'hold_expired' }, { status: 410 });
     }
     const msg = (e as Error).message;
-    return NextResponse.json({ error: msg }, { status: msg === 'card_required' ? 402 : 404 });
+    return NextResponse.json({ error: msg }, { status: msg === 'card_required' || msg === 'booking_fee_required' ? 402 : 404 });
   }
 }

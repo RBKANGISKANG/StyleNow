@@ -127,6 +127,8 @@ export interface Booking {
   cardOnFile?: CardOnFile;
   /** a no-show or late-cancellation fee taken from that card */
   feeCharge?: FeeCharge;
+  /** what the customer pays StyleNow for this booking; never part of `quote`, so the salon's numbers do not know it */
+  bookingFee?: BookingFee;
   /** the guest ticked "review request and reminders by email" for this business */
   marketingOk?: boolean;
   reviewAskedAt?: number;
@@ -237,6 +239,28 @@ export interface Booking {
   techRecord?: TechRecord;
   createdAt: number;
 }
+
+/**
+ * StyleNow's own fee for a booking, fixed when the seat is held.
+ * due → paid (always online, before the booking is confirmed) → refund_due →
+ * refunded (the salon called the visit off, or the booking never came about).
+ */
+export interface BookingFee {
+  cents: number;
+  status: 'due' | 'paid' | 'refund_due' | 'refunded';
+  /** the Stripe checkout and payment it was part of; absent in the demo checkout */
+  sessionId?: string;
+  paymentIntentId?: string;
+  /** masked card label, demo checkout only */
+  label?: string;
+  paidAt?: number;
+}
+
+/** The fee must be worth charging (Stripe takes nothing below €0.50) and small enough to be a booking fee. */
+export const BOOKING_FEE_MIN_CENTS = 50;
+export const BOOKING_FEE_MAX_CENTS = 500;
+export const BOOKING_FEE_DEFAULT_CENTS = 150;
+const bookingFeeOk = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= BOOKING_FEE_MIN_CENTS && (c as number) <= BOOKING_FEE_MAX_CENTS;
 
 /** What a colourist writes on the card so any stand-in can mix the same. */
 export interface TechRecord {
@@ -642,7 +666,7 @@ const state: State =
     bonusFreeMonths: new Map(),
     pausedShops: new Set(),
     shopLiveSince: new Map(),
-    platform: { requireApproval: false, ownCustomersFree: true, germanCash: false, commissionFrom: null },
+    platform: { requireApproval: false, ownCustomersFree: true, germanCash: false, commissionFrom: null, bookingFeeOn: false, bookingFeeCents: BOOKING_FEE_DEFAULT_CENTS },
     pushSubs: [],
     pushVapid: null,
     customServices: new Map(),
@@ -947,7 +971,7 @@ function restoreSnapshot(raw: string | null): void {
       state.bonusFreeMonths = new Map(d.bonusFreeMonths ?? []);
       state.pausedShops = new Set(d.pausedShops ?? []);
       state.shopLiveSince = new Map(d.shopLiveSince ?? []);
-      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false, germanCash: d.platform?.germanCash === true, commissionFrom: /^\d{4}-\d{2}-\d{2}$/.test(d.platform?.commissionFrom ?? '') ? d.platform!.commissionFrom! : null };
+      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false, germanCash: d.platform?.germanCash === true, commissionFrom: /^\d{4}-\d{2}-\d{2}$/.test(d.platform?.commissionFrom ?? '') ? d.platform!.commissionFrom! : null, bookingFeeOn: d.platform?.bookingFeeOn === true, bookingFeeCents: bookingFeeOk(d.platform?.bookingFeeCents) ? d.platform!.bookingFeeCents! : BOOKING_FEE_DEFAULT_CENTS };
       state.pushSubs = Array.isArray(d.pushSubs) ? d.pushSubs : [];
       state.pushVapid = d.pushVapid ?? null;
       state.customServices = new Map(d.customServices ?? []);
@@ -3409,6 +3433,8 @@ export interface HoldInput {
   consentName?: string;
   /** The guest agreed to a review request and occasional reminders from this business by email. */
   marketingOk?: boolean;
+  /** Internal: a further seat or a repeat visit of a booking that already carries the booking fee. */
+  noBookingFee?: boolean;
   idempotencyKey: string;
 }
 
@@ -3420,6 +3446,8 @@ export interface HoldResult {
   clientSecret: string;
   /** set when paying at the salon needs a card as a guarantee: what it may be charged */
   guarantee: GuaranteeFees | null;
+  /** StyleNow's booking fee, on top of the quote and always paid online; 0 = none */
+  bookingFeeCents: number;
 }
 
 export function createHold(input: HoldInput): HoldResult {
@@ -3722,6 +3750,9 @@ export function createHold(input: HoldInput): HoldResult {
     policySnapshot: { ...shop.policy },
     createdAt: now,
   };
+  // A visit that costs nothing (stamp reward, prepaid card, free consultation) carries no fee either.
+  const bookingFeeCents = input.noBookingFee || totalCents + giftCents <= 0 ? 0 : bookingFeeFor(input);
+  if (bookingFeeCents > 0) booking.bookingFee = { cents: bookingFeeCents, status: 'due' };
   state.bookings.set(id, booking);
 
   const result: HoldResult = {
@@ -3731,6 +3762,7 @@ export function createHold(input: HoldInput): HoldResult {
     quote: booking.quote,
     clientSecret: `demo_pi_${id}`,
     guarantee: cardHoldRequired(booking) ? guaranteeFees(booking) : null,
+    bookingFeeCents,
   };
   state.idempotency.set(input.idempotencyKey, result);
   persist();
@@ -3835,6 +3867,7 @@ export function createDuoHold(
       // treatment as consented to by someone who was never in that seat.
       consentName: undefined,
       skipAutoPerks: true,
+      noBookingFee: true, // one booking, one fee
       idempotencyKey: `${input.idempotencyKey}-duo`,
     });
   } catch {
@@ -3869,6 +3902,9 @@ export function confirmBooking(id: string, payment?: { method: PaymentMethod; la
     if (b.quote.depositCents > 0) throw new Error('deposit_required');
     if (cardHoldRequired(b) && !b.cardOnFile) throw new Error('card_required');
   }
+  // StyleNow's own fee is paid online before the seat is firm, however the visit itself is paid.
+  // A party is one booking: its fee hangs on the first seat and opens the others too.
+  if (((b.duoId && state.bookings.get(b.duoId)) || b).bookingFee?.status === 'due') throw new Error('booking_fee_required');
   // Two holds can quote the same card; only one of them can actually spend it.
   if (b.voucherCode && b.giftCents) {
     const card = state.giftCards.get(b.voucherCode);
@@ -3967,6 +4003,8 @@ export function cancelBooking(
   b.refundedCents = (b.refundedCents ?? 0) + outcome.refundCents;
   b.paidCents = Math.max(b.paidCents - outcome.refundCents, 0);
   returnGiftCardShare(b, opts);
+  // The salon called it off: the customer gets StyleNow's booking fee back as well.
+  if (opts.by === 'shop' && !opts.isNoShow) releaseBookingFee(b.id);
   // A shop cancelling on short notice ruined someone's plan. The apology is
   // automatic and paid by the shop — policy, not mood.
   if (opts.by === 'shop' && !opts.isNoShow && wasConfirmed) mintGoodwill(b);
@@ -4234,6 +4272,7 @@ export function bookSeries(
         // has, the occurrence is skipped and reported below like any other
         // refusal, rather than silently fabricating a fresh consent record.
         consentName: b.consent && b.consent.text === consentRequired(b.shopId, b.serviceIds) ? b.consent.name : undefined,
+        noBookingFee: true, // nobody is at a checkout here; the first booking carried it
         idempotencyKey: `series-${bookingId}-${k}-${target}`,
       });
       const child = confirmBooking(hold.bookingId);
@@ -4602,6 +4641,8 @@ export interface BookingView {
   /** the card guaranteeing this visit (masked) and what happened to a fee */
   cardLabel: string | null;
   feeCharge: { status: FeeCharge['status']; cents: number } | null;
+  /** StyleNow's booking fee, once paid */
+  bookingFee: { cents: number; refunded: boolean } | null;
 }
 
 export function bookingsForDeviceView(deviceId: string): BookingView[] {
@@ -4651,6 +4692,8 @@ export function bookingsForDeviceView(deviceId: string): BookingView[] {
       settledBy: b.settledBy ?? null,
       cardLabel: b.cardOnFile?.label ?? null,
       feeCharge: b.feeCharge ? { status: b.feeCharge.status, cents: b.feeCharge.cents } : null,
+      // paid, or given back — a fee nobody ever paid is not worth a line
+      bookingFee: b.bookingFee && b.bookingFee.status !== 'due' ? { cents: b.bookingFee.cents, refunded: b.bookingFee.status !== 'paid' } : null,
       isPrime: b.isPrime ?? false,
     };
   });
@@ -6765,6 +6808,10 @@ export interface PlatformSettings {
   germanCash: boolean;
   /** first day (YYYY-MM-DD) on which a commission can apply; null = StyleNow is free for businesses */
   commissionFrom: string | null;
+  /** do customers StyleNow brought pay a fee per booking? */
+  bookingFeeOn: boolean;
+  /** the amount, kept while the switch is off */
+  bookingFeeCents: number;
 }
 
 export function platformSettings(): PlatformSettings {
@@ -6821,6 +6868,54 @@ export function setOwnCustomersFree(on: boolean): void {
 export function setGermanCash(on: boolean): void {
   state.platform = { ...state.platform, germanCash: on };
   persist();
+}
+
+/** Platform switch and amount: the customer's booking fee. Only new bookings see a change. */
+export function setBookingFee(patch: { on?: boolean; cents?: number }): void {
+  if (patch.cents !== undefined && !bookingFeeOk(patch.cents)) throw new Error('bad_amount');
+  state.platform = { ...state.platform, bookingFeeOn: patch.on ?? state.platform.bookingFeeOn, bookingFeeCents: patch.cents ?? state.platform.bookingFeeCents };
+  persist();
+}
+
+/**
+ * What a booking would cost this person on top of the salon's price. Only
+ * customers StyleNow brought pay it: the salon's own link, QR code and
+ * entries, and the salon's own customers, are free. Without a person: the
+ * general amount (0 while the switch is off).
+ */
+export function bookingFeeFor(who?: { shopId: string; deviceId: string; source?: 'salon_link' | 'marketplace'; guestPhone?: string; guestEmail?: string }): number {
+  if (!state.platform.bookingFeeOn) return 0;
+  return who && resolveBookingSource(who) === 'salon_link' ? 0 : state.platform.bookingFeeCents;
+}
+
+/** The fee was paid. False when this seat's fee had already been paid by another checkout. */
+export function recordBookingFeePaid(bookingId: string, by: { sessionId?: string; paymentIntentId?: string; label?: string }): boolean {
+  const f = state.bookings.get(bookingId)?.bookingFee;
+  if (!f) return true;
+  if (f.status !== 'due') return f.sessionId === by.sessionId;
+  Object.assign(f, { status: 'paid', paidAt: Date.now(), sessionId: by.sessionId, paymentIntentId: by.paymentIntentId, label: by.label?.slice(0, 40) });
+  persist();
+  return true;
+}
+
+/** Give the fee back. With a real payment behind it, it stays "refund_due" until Stripe has sent it. */
+export function releaseBookingFee(bookingId: string): void {
+  const f = state.bookings.get(bookingId)?.bookingFee;
+  if (f?.status !== 'paid') return;
+  f.status = f.paymentIntentId ? 'refund_due' : 'refunded';
+  persist();
+}
+
+export function markBookingFeeRefunded(bookingId: string): void {
+  const f = state.bookings.get(bookingId)?.bookingFee;
+  if (f?.status !== 'refund_due') return;
+  f.status = 'refunded';
+  persist();
+}
+
+/** Fees Stripe still has to send back. */
+export function bookingFeeRefundsDue(): string[] {
+  return [...state.bookings.values()].filter((b) => b.bookingFee?.status === 'refund_due').map((b) => b.id);
 }
 
 /** Businesses are told this long before a commission starts (partner terms, sections 3 and 17). */
@@ -7111,6 +7206,8 @@ export interface PlatformShopRow {
   commissionCents: number;
   /** StyleNow's half of the no-show and late-cancellation fees that were paid */
   feeCents: number;
+  /** booking fees customers paid StyleNow and did not get back, VAT included */
+  bookingFeeCents: number;
   noShowPct: number | null;
   ratingAvg: number;
   /** ISO date the salon went live, and the first day commission applies. */
@@ -7141,7 +7238,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     rows.set(s.id, {
       shopId: s.id, name: s.name, district: s.district, registered: state.registeredShops.has(s.id),
       paused: state.pausedShops.has(s.id), bookings: 0, volumeCents: 0, onlineCompletedCents: 0,
-      commissionCents: 0, feeCents: 0, noShowPct: null, ratingAvg: s.ratingAvg, noShows: 0, settled: 0,
+      commissionCents: 0, feeCents: 0, bookingFeeCents: 0, noShowPct: null, ratingAvg: s.ratingAvg, noShows: 0, settled: 0,
       liveSince: shopLiveSince(s.id), freeUntil: commissionFreeUntil(s.id), chargeable: 0, owedCents: commissionOwedBy(s.id), importedCustomers: importedCustomerCount(s.id), cancelledByShop: 0, openPast: 0,
       payouts: (() => {
         const a = state.payoutAccounts.get(s.id);
@@ -7158,6 +7255,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     if (b.status === 'completed' || b.status === 'no_show') r.settled += 1;
     if (b.status === 'no_show') r.noShows += 1;
     r.feeCents += feeHeldCents(b) - salonFeeCents(b);
+    if (b.bookingFee?.status === 'paid') r.bookingFeeCents += b.bookingFee.cents;
     if (!isOwnBooking(b) && !b.deviceId.startsWith('demo:')) {
       if (b.status === 'cancelled_by_shop') r.cancelledByShop += 1;
       if (b.status === 'confirmed' && b.endsAt < Date.now() - 864e5) r.openPast += 1;
@@ -7169,7 +7267,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     }
   }
   const out: PlatformShopRow[] = [];
-  const totals = { bookings: 0, volumeCents: 0, onlineCompletedCents: 0, commissionCents: 0, feeCents: 0 };
+  const totals = { bookings: 0, volumeCents: 0, onlineCompletedCents: 0, commissionCents: 0, feeCents: 0, bookingFeeCents: 0 };
   for (const r of rows.values()) {
     r.commissionCents = r.chargeable;
     r.noShowPct = r.settled ? Math.round((r.noShows / r.settled) * 100) : null;
@@ -7180,6 +7278,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     totals.onlineCompletedCents += r.onlineCompletedCents;
     totals.commissionCents += r.commissionCents;
     totals.feeCents += r.feeCents;
+    totals.bookingFeeCents += r.bookingFeeCents;
   }
   out.sort((a, b) => b.volumeCents - a.volumeCents);
   return { rows: out, totals };
@@ -9005,6 +9104,7 @@ export function createGroupHold(input: HoldInput, friendNames: string[]): HoldRe
         guardianName: undefined,
         consentName: undefined,
         skipAutoPerks: true,
+        noBookingFee: true, // one booking, one fee
         idempotencyKey: `${input.idempotencyKey}-g${i}`,
       });
     } catch {
@@ -10615,21 +10715,23 @@ export function sumGuarantee(list: Array<GuaranteeFees | null>): (GuaranteeFees 
 }
 
 /** The guarantee for a booking together with everyone booked in the same party. */
-export function guaranteeOf(bookingId: string): (GuaranteeFees & { seats: number }) | null {
+export function guaranteeOf(bookingId: string): (GuaranteeFees & { seats: number; bookingFeeCents: number }) | null {
   const b = state.bookings.get(bookingId);
   if (!b) return null;
   const party = b.duoId ? [...state.bookings.values()].filter((x) => x.duoId === b.duoId && !x.status.startsWith('cancelled')) : [b];
-  return sumGuarantee(party.map((x) => (cardHoldRequired(x) ? guaranteeFees(x) : null)));
+  const sum = sumGuarantee(party.map((x) => (cardHoldRequired(x) ? guaranteeFees(x) : null)));
+  return sum && { ...sum, bookingFeeCents: party.reduce((n, x) => n + (x.bookingFee?.cents ?? 0), 0) };
 }
 
 /** The wording the guest agrees to — shown at checkout and stored with the booking, word for word. */
-export function guaranteeText(lang: 'de' | 'en', shopName: string, f: GuaranteeFees & { seats?: number }): string {
+export function guaranteeText(lang: 'de' | 'en', shopName: string, f: GuaranteeFees & { seats?: number; bookingFeeCents?: number }): string {
   const many = (f.seats ?? 1) > 1;
   const eur = (c: number) => new Intl.NumberFormat(lang === 'de' ? 'de-DE' : 'en-GB', { style: 'currency', currency: 'EUR' }).format(c / 100);
+  const fee = f.bookingFeeCents ?? 0;
   if (lang === 'de') {
-    return `Ich bin einverstanden, dass StyleNow diese Karte für meinen Termin bei ${shopName} belastet: mit ${many ? 'bis zu ' : ''}${eur(f.noShowCents)}, wenn ${many ? 'jemand von uns' : 'ich'} nicht ${many ? 'erscheint' : 'erscheine'}${f.lateCents > 0 ? `, und mit ${many ? 'bis zu ' : ''}${eur(f.lateCents)}, wenn ich weniger als ${f.freeUntilHours} Stunden vorher absage` : ''}. Jetzt wird nichts abgebucht. Das gilt auch für Folgetermine, die ich aus diesem Termin buche (zum jeweiligen Preis). Die Karte wird nach dem Termin gelöscht.`;
+    return `Ich bin einverstanden, dass StyleNow diese Karte für meinen Termin bei ${shopName} belastet: mit ${many ? 'bis zu ' : ''}${eur(f.noShowCents)}, wenn ${many ? 'jemand von uns' : 'ich'} nicht ${many ? 'erscheint' : 'erscheine'}${f.lateCents > 0 ? `, und mit ${many ? 'bis zu ' : ''}${eur(f.lateCents)}, wenn ich weniger als ${f.freeUntilHours} Stunden vorher absage` : ''}. ${fee > 0 ? `Jetzt wird nur die Buchungsgebühr von ${eur(fee)} abgebucht.` : 'Jetzt wird nichts abgebucht.'} Das gilt auch für Folgetermine, die ich aus diesem Termin buche (zum jeweiligen Preis). Die Karte wird nach dem Termin gelöscht.`;
   }
-  return `I agree that StyleNow may charge this card for my appointment at ${shopName}: ${many ? 'up to ' : ''}${eur(f.noShowCents)} if ${many ? 'one of us does' : 'I do'} not turn up${f.lateCents > 0 ? `, and ${many ? 'up to ' : ''}${eur(f.lateCents)} if I cancel less than ${f.freeUntilHours} hours before` : ''}. Nothing is charged now. This also covers repeat appointments I book from this one (at their price). The card is deleted after the visit.`;
+  return `I agree that StyleNow may charge this card for my appointment at ${shopName}: ${many ? 'up to ' : ''}${eur(f.noShowCents)} if ${many ? 'one of us does' : 'I do'} not turn up${f.lateCents > 0 ? `, and ${many ? 'up to ' : ''}${eur(f.lateCents)} if I cancel less than ${f.freeUntilHours} hours before` : ''}. ${fee > 0 ? `Only the booking fee of ${eur(fee)} is charged now.` : 'Nothing is charged now.'} This also covers repeat appointments I book from this one (at their price). The card is deleted after the visit.`;
 }
 
 export function recordCardOnFile(bookingId: string, card: Omit<CardOnFile, 'at'>): Booking {

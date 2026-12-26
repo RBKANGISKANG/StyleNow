@@ -90,6 +90,7 @@ interface Bk {
   payment: { method: string; label: string } | null;
   cardLabel: string | null;
   feeCharge: { status: string; cents: number } | null;
+  bookingFee: { cents: number; refunded: boolean } | null;
 }
 
 interface Wl {
@@ -366,13 +367,18 @@ export default function BookingsPage() {
                         })
                       : b.refundedCents > 0
                         ? t('refunded_full', { refund: money(b.refundedCents, lang) })
-                        : t('cancel_nothing_paid')}
+                        : b.bookingFee ? t('bf_cancel_free') : t('cancel_nothing_paid')}
                   </div>
                 )}
               </div>
               <div className="bk-side">
                 <span className={`st-badge st-${b.status}`}>{t(`st_${b.status}` as MsgKey)}</span>
                 <span style={{ fontWeight: 800 }}>{money(b.totalCents, lang)}</span>
+                {b.bookingFee && (
+                  <span className="bk-fee" style={{ fontSize: '0.72rem', color: 'var(--ink-soft)' }}>
+                    {b.bookingFee.refunded ? t('bf_back', { fee: money(b.bookingFee.cents, lang) }) : `+ ${money(b.bookingFee.cents, lang)} ${t('bf_line')}`}
+                  </span>
+                )}
                 {b.paidCents > 0 && b.paidCents < b.totalCents && (
                   <span style={{ fontSize: '0.72rem', color: 'var(--ink-soft)' }}>
                     {money(b.paidCents, lang)} {b.cancellation ? t('fee_kept') : `${t('deposit')} ${t('paid')}`}
@@ -400,6 +406,7 @@ export default function BookingsPage() {
                         paidCents: b.paidCents,
                         refundedCents: b.refundedCents,
                         tipCents: b.tipCents,
+                        bookingFee: b.bookingFee,
                         staffName: b.staffName,
                         paidVia:
                           b.payment && b.paidCents > 0
@@ -582,13 +589,14 @@ export default function BookingsPage() {
                   {cancelFor.cardLabel && cancelFor.feeCents > b.paidCents
                     ? t('gk_cancel_fee', { fee: money(cancelFor.feeCents - b.paidCents, lang), card: cancelFor.cardLabel })
                     : b.paidCents === 0 && cancelFor.feeCents === 0
-                    ? t('gk_cancel_free')
+                    ? b.bookingFee ? t('bf_cancel_free') : t('gk_cancel_free')
                     : cancelFor.feeCents === 0
                     ? t('cancel_free', { refund: money(cancelFor.refundCents, lang) })
                     : t('cancel_fee', {
                         fee: money(cancelFor.feeCents, lang),
                         refund: money(cancelFor.refundCents, lang),
                       })}
+                  {b.bookingFee && <> {t('bf_kept', { fee: money(b.bookingFee.cents, lang) })}</>}
                 </div>
                 <label className="chip" style={{ marginBottom: 10 }}>
                   {t('cx_why')}

@@ -1,6 +1,6 @@
 // The business side: the Today screen with its getting-started checklist, the customer list
 // with CSV import, who may see it, and "an imported customer stays yours" down to the ledger.
-import { SHOP, OWNER, BASE, admin, book, browser, call, check, complete, finish, inDays, own, pageAs, stamp, today } from './lib.mjs';
+import { SHOP, SHOP2, OWNER, BASE, admin, book, browser, call, check, complete, finish, inDays, own, pageAs, stamp, today } from './lib.mjs';
 
 const berlinDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(ms));
 const mine = async (device) => (await call(device, `/api/me/bookings?deviceId=${device}`)).j.bookings ?? [];
@@ -8,6 +8,7 @@ const tail = String(stamp).slice(-7);
 const customers = async () => (await call(OWNER, `/api/shop/${SHOP.id}/customers`)).j;
 
 const claim = await own(OWNER, SHOP.id);
+await own(OWNER, SHOP2.id); // the picker only shows with a second business
 check('owner is connected to the business', claim.ok, JSON.stringify(claim.j));
 await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true, requireApproval: false, commission: true }); // starts in 30 days: the visits it matters for are booked after that
 

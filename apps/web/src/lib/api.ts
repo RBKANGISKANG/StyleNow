@@ -246,13 +246,15 @@ export async function apiConfirm(
   payment?: { method: PaymentMethod; label: string },
   /** demo checkout: the masked card left as a guarantee, and that the guest agreed to its terms */
   card?: { label: string; lang: 'de' | 'en' },
+  /** demo checkout: the masked payment that covered StyleNow's booking fee */
+  feeLabel?: string,
 ): Promise<ConfirmOutcome> {
   const mode = backendMode();
   if (mode === 'server') {
     const res = await fetch(`/api/bookings/${bookingId}/confirm`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ payment, deviceId: deviceId(), ...(card ? { cardLabel: card.label, cardConsent: true, lang: card.lang } : {}) }),
+      body: JSON.stringify({ payment, feeLabel, deviceId: deviceId(), ...(card ? { cardLabel: card.label, cardConsent: true, lang: card.lang } : {}) }),
     });
     if (res.status === 410) return { ok: false, code: 'hold_expired' };
     if (!res.ok) return { ok: false, code: 'error' };
@@ -264,6 +266,7 @@ export async function apiConfirm(
       const terms = store.guaranteeText(card.lang, store.shopById(own.shopId)?.name ?? 'StyleNow', store.guaranteeOf(bookingId) ?? store.guaranteeFees(own));
       store.recordCardOnFile(bookingId, { label: card.label, consentText: terms });
     }
+    if (feeLabel) store.recordBookingFeePaid(bookingId, { label: feeLabel });
     const b = store.confirmBooking(bookingId, payment);
     return { ok: true, reference: b.reference };
   } catch (e) {
@@ -444,6 +447,16 @@ export async function apiSetPayAtSalon(shopId: string, on: boolean): Promise<voi
  * answers no and keeps the demo checkout — which is the honest answer, not a
  * degradation: nothing there can take a real payment.
  */
+/** StyleNow's booking fee: the general amount, or what this device would pay at one business. 0 = none. */
+export async function apiBookingFee(at?: { shopId: string; source?: 'salon_link' | 'marketplace' }): Promise<number> {
+  if (backendMode() === 'server') {
+    const q = at ? `?${new URLSearchParams({ shopId: at.shopId, deviceId: deviceId(), source: at.source ?? 'marketplace' })}` : '';
+    const res = await fetch(`/api/booking-fee${q}`).catch(() => null);
+    return res?.ok ? Number((await res.json()).cents) || 0 : 0;
+  }
+  return store.bookingFeeFor(at && { ...at, deviceId: deviceId() });
+}
+
 export async function apiStripeConfig(): Promise<{ enabled: boolean; publishableKey: string }> {
   const off = { enabled: false, publishableKey: '' };
   if (backendMode() !== 'server') return off;
@@ -3008,6 +3021,15 @@ export async function apiAdminSetCommission(on: boolean): Promise<store.Platform
     return (await adminFetch('/api/admin/settings', 'PATCH', { commission: on })).settings;
   }
   store.setCommission(on);
+  return store.platformSettings();
+}
+
+/** Platform switch and amount: the customer's booking fee. */
+export async function apiAdminSetBookingFee(patch: { on?: boolean; cents?: number }): Promise<store.PlatformSettings> {
+  if (backendMode() === 'server') {
+    return (await adminFetch('/api/admin/settings', 'PATCH', { bookingFeeOn: patch.on, bookingFeeCents: patch.cents })).settings;
+  }
+  store.setBookingFee(patch);
   return store.platformSettings();
 }
 
