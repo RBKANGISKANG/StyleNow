@@ -82,7 +82,8 @@ Dashboard → Shop → **Protection against no-shows** (off by default). Guests 
 - Marking a no-show (only possible after the appointment has started) or a late cancellation charges the fee. A completed visit, a cancellation in time or a cancellation by the business deletes the card without a charge.
 - Declined card: the business can try again or waive the fee. Charged fee: the owner can give it back.
 - No answer from Stripe: the server asks again after 10 minutes with the same key, so nobody is charged twice.
-- A charged fee currently stays with the platform. **Have a lawyer check the guarantee wording and the fee amounts before switching this on for real guests** (consumer law limits flat-rate damages).
+- A paid fee is split 50/50 between the business and StyleNow (`FEE_SALON_SHARE_PCT`), as section 10 of the partner terms says; each side pays the card fee on its half. The same goes for the part of an online payment that is kept. If the owner gives the fee back, its half is taken back from its Stripe account, or else deducted from its next payout.
+- The business's daily summary and export show its half of fees that were really paid. **Have a lawyer check the guarantee wording and the fee amounts before switching this on for real guests** (consumer law limits flat-rate damages).
 - `STRIPE_API_BASE` is for tests only and ignored with live keys.
 
 ## Calendar links
@@ -110,22 +111,33 @@ Entries made earlier stay stored and come back when the switch is turned on. Ask
 
 `/partner-terms` (Partner Terms) and `/dpa` (data processing agreement, AVV) are linked from the sign-up form and the footer; the accepted version is stored with each application. Both are **drafts**. Before real salons sign up:
 
-- have a lawyer check both, above all sections 10 (no-show fees), 11 (unused gift cards), 16-18 and the AVV;
+- have a lawyer check both, above all sections 3-4 (free now, 30 days' notice), 10 (no-show fees, 50/50), 11 (unused gift cards), 16-18 and the AVV;
 - put the real company into `/imprint` and name the hosting provider in `/dpa`;
 - sign the data processing contracts with the hosting provider, Stripe, Resend and Twilio.
 
 The terms state what the software does. When a money rule changes, change the text and raise `PARTNER_TERMS_VERSION` in `apps/web/src/lib/legal.ts`.
 
-## Commission rule (built in)
+## Commission: off (StyleNow is free for businesses)
 
-- First 6 months on the platform: no commission (plus 1 month for every business a salon brings in, and 1 welcome month for the newcomer).
+The platform switch Admin → "Commission for businesses" is **off** by default: no commission on any booking. StyleNow still earns its half of the Prime extra, half of paid no-show fees and unused gift cards.
+
+Switching it on starts the commission 30 days later (`COMMISSION_NOTICE_DAYS`), and bookings that exist at that moment stay free for good. Nothing is sent automatically. On the same day:
+
+- email every business (partner terms, sections 4 and 17);
+- update `/partner-terms` and raise `PARTNER_TERMS_VERSION`;
+- update the texts `partner_sub`, `vr_biz_share`, `sref_sub`, `sref_share_text` and `sref_mail_subject`, which all say that StyleNow is free for businesses.
+
+The value calculator under Admin → Growth still calculates with 12 % and 6 free months; type in your own numbers.
+
+### The rule once it is switched on
+
+- First 6 months on the platform: no commission (plus 1 month for every business a salon brings in, and 1 welcome month for the newcomer). Months earned by inviting count from the start date of the commission, so they are never lost.
 - After that, 12 % on completed bookings **StyleNow brought** (search, map, deals, invites) — whether paid online or at the salon.
 - Bookings through the salon's **own link or QR code** (dashboard → Shop), and bookings the salon **enters itself** (walk-in, phone), are always commission-free.
 - **Your customers stay yours** (platform switch, on by default — Admin → "Own customers stay free"): a customer whose *first* booking at a salon came through its own link, QR code or its own entry never costs that salon commission, however they book later. The same customer still brings commission at *other* businesses they find on StyleNow. Customers are recognised by device, phone number or email. The decision is fixed on each booking when it is made, so switching the rule later never changes past bookings.
 - Card payments: Stripe's fee (1.5 % + €0.25) is deducted from the payout at cost; each side pays it on its own share.
 - The bookkeeping export (Dashboard → Revenue → CSV) shows per booking whose customer it was ("Own customer" / "StyleNow") and StyleNow's share.
 - Cancelling a StyleNow booking and entering the same guest again (same phone, email or device; or same name and service) within 14 days keeps the commission. The admin shows per business how many StyleNow bookings it called off or never closed.
-- The Prime extra is split 50/50.
 - Commission on visits paid at the salon is deducted from the salon's next payout; the admin shows what is still open per salon.
 
 ## Bringing customers along (import)

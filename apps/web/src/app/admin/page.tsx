@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money, dateOf } from '@/lib/format';
 import { addDays, todayIso } from '@/core/time';
-import { PLATFORM_COMMISSION_PCT, type ShopApplication } from '@/core/store';
+import { COMMISSION_NOTICE_DAYS, PLATFORM_COMMISSION_PCT, type ShopApplication } from '@/core/store';
 import { useConfirm } from '@/components/ConfirmDialog';
 import {
   adminKey,
@@ -20,6 +20,7 @@ import {
   apiAdminDecide,
   apiAdminOverview,
   apiAdminSetPaused,
+  apiAdminSetCommission,
   apiAdminSetGermanCash,
   apiAdminSetOwnCustomersFree,
   apiAdminSetRequireApproval,
@@ -96,6 +97,7 @@ export default function AdminPage() {
   const [requireApproval, setRequire] = useState(false);
   const [ownFree, setOwnFree] = useState(true);
   const [germanCash, setGermanCash] = useState(false);
+  const [commissionFrom, setCommissionFrom] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -120,6 +122,7 @@ export default function AdminPage() {
       setRequire(s.requireApproval);
       setOwnFree(s.ownCustomersFree);
       setGermanCash(s.germanCash);
+      setCommissionFrom(s.commissionFrom);
       setError(null);
     } catch (e) {
       onError(e);
@@ -291,6 +294,25 @@ export default function AdminPage() {
         </span>
       </label>
 
+      <label className="adm-require adm-commission panel">
+        <span className="switch">
+          <input
+            type="checkbox"
+            checked={Boolean(commissionFrom)}
+            disabled={busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(() => apiAdminSetCommission(on));
+            }}
+          />
+          <span className="knob" />
+        </span>
+        <span>
+          <b>{t('adm_comm')}</b>
+          <span className="adm-muted"> — {commissionFrom ? t('adm_comm_on', { pct: PLATFORM_COMMISSION_PCT, date: isoLabel(commissionFrom, lang) }) : t('adm_comm_off', { days: COMMISSION_NOTICE_DAYS })}</span>
+        </span>
+      </label>
+
       {!needsKey && <p className="adm-muted adm-note">ℹ️ {t('adm_local_note')}</p>}
       {error && <div className="alert">{errorText(error)}</div>}
 
@@ -339,7 +361,7 @@ export default function AdminPage() {
                       <b>
                         {r.name} {r.paused && <span className="adm-badge warn">{t('adm_paused')}</span>}
                         {r.registered && <span className="adm-badge">{t('adm_new')}</span>}
-                        <FreeBadge row={r} />
+                        {commissionFrom && <FreeBadge row={r} />}
                       </b>
                       <span className="adm-muted">
                         {r.district} · {t('adm_bookings_n', { n: r.bookings })}
@@ -396,6 +418,7 @@ export default function AdminPage() {
           ) : selShop ? (
             <ShopDetail
               row={selShop}
+              commissionFrom={commissionFrom}
               busy={busy}
               onPause={(paused) => void act(() => apiAdminSetPaused(selShop.shopId, paused))}
             />
@@ -412,7 +435,8 @@ export default function AdminPage() {
         <div className="adm-totals">
           <div className="stat-tile"><div className="lbl">{t('adm_s_bookings')}</div><div className="val">{overview.totals.bookings}</div></div>
           <div className="stat-tile"><div className="lbl">{t('adm_s_volume')}</div><div className="val">{money(overview.totals.volumeCents, lang)}</div></div>
-          <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: PLATFORM_COMMISSION_PCT })}</div><div className="val">{money(overview.totals.commissionCents, lang)}</div></div>
+          <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: pctToday(commissionFrom) })}</div><div className="val">{money(overview.totals.commissionCents, lang)}</div></div>
+          <div className="stat-tile"><div className="lbl">{t('adm_s_fees')}</div><div className="val">{money(overview.totals.feeCents, lang)}</div></div>
           {overview.breakage && <div className="stat-tile"><div className="lbl">{t('adm_s_breakage')}</div><div className="val">{money(overview.breakage.cents, lang)}</div></div>}
           <div className="stat-tile"><div className="lbl">{t('adm_s_live')}</div><div className="val">{liveCount}</div></div>
           <div className="stat-tile"><div className="lbl">{t('adm_s_pending')}</div><div className="val">{pending.length}</div></div>
@@ -423,13 +447,17 @@ export default function AdminPage() {
   );
 }
 
+const isoLabel = (iso: string, lang: string) =>
+  new Intl.DateTimeFormat(lang === 'de' ? 'de-DE' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`));
+
+/** The rate that applies today: none while StyleNow is free for businesses. */
+const pctToday = (commissionFrom: string | null) => (commissionFrom && commissionFrom <= todayIso() ? PLATFORM_COMMISSION_PCT : 0);
+
 /** "Free until <date>" while a salon is inside its commission-free first months. */
 function FreeBadge({ row }: { row: PlatformRow }) {
   const { t, lang } = useI18n();
   if (!row.freeUntil || row.freeUntil <= todayIso()) return null;
-  const when = new Intl.DateTimeFormat(lang === 'de' ? 'de-DE' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-    .format(new Date(`${row.freeUntil}T00:00:00Z`));
-  return <span className="adm-badge ok">{t('adm_free_until', { date: when })}</span>;
+  return <span className="adm-badge ok">{t('adm_free_until', { date: isoLabel(row.freeUntil, lang) })}</span>;
 }
 
 /** Whether the salon gets its money automatically through its own Stripe account. */
@@ -539,19 +567,20 @@ function AppDetail({ app, busy, onApprove, onReject }: { app: ShopApplication; b
   );
 }
 
-function ShopDetail({ row, busy, onPause }: { row: PlatformRow; busy: boolean; onPause: (paused: boolean) => void }) {
+function ShopDetail({ row, commissionFrom, busy, onPause }: { row: PlatformRow; commissionFrom: string | null; busy: boolean; onPause: (paused: boolean) => void }) {
   const { t, lang } = useI18n();
   return (
     <div className="panel adm-card">
       <h3>
-        {row.name} {row.paused && <span className="adm-badge warn">{t('adm_paused')}</span>} <FreeBadge row={row} /> <PayoutBadge row={row} /> <OwedBadge row={row} />
+        {row.name} {row.paused && <span className="adm-badge warn">{t('adm_paused')}</span>} {commissionFrom && <FreeBadge row={row} />} <PayoutBadge row={row} /> <OwedBadge row={row} />
       </h3>
       <p className="adm-muted">{row.district}</p>
       <div className="adm-stats">
         <div className="stat-tile"><div className="lbl">{t('adm_s_bookings')}</div><div className="val">{row.bookings}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_volume')}</div><div className="val">{money(row.volumeCents, lang)}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_online')}</div><div className="val">{money(row.onlineCompletedCents, lang)}</div></div>
-        <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: PLATFORM_COMMISSION_PCT })}</div><div className="val">{money(row.commissionCents, lang)}</div></div>
+        <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: pctToday(commissionFrom) })}</div><div className="val">{money(row.commissionCents, lang)}</div></div>
+        <div className="stat-tile"><div className="lbl">{t('adm_s_fees')}</div><div className="val">{money(row.feeCents, lang)}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_noshow')}</div><div className="val">{row.noShowPct === null ? '—' : `${row.noShowPct} %`}</div></div>
         <div className="stat-tile" title={t('adm_s_cancelled_hint')}><div className="lbl">{t('adm_s_cancelled')}</div><div className="val">{row.cancelledByShop ?? 0}</div></div>
         <div className="stat-tile" title={t('adm_s_open_hint')}><div className="lbl">{t('adm_s_open')}</div><div className="val">{row.openPast ?? 0}</div></div>

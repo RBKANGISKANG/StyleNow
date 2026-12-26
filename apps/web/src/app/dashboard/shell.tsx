@@ -86,6 +86,7 @@ export interface Overview {
     cardLabel: string | null;
     noShowFeeCents: number;
     feeCharge: { status: string; cents: number } | null;
+    feeShareCents: number;
     settledBy: 'cash' | 'card' | null;
     checkedInAt: number | null;
     techFormula: string | null;

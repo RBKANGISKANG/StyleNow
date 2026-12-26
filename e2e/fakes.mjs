@@ -8,7 +8,7 @@ import net from 'node:net';
  * parameter Stripe would refuse is refused here too.
  */
 export async function fakeStripe(port) {
-  const s = { requests: [], invalid: [], sessions: new Map(), intents: new Map(), byKey: new Map(), detached: [], refunds: [], mode: 'ok', n: 0 };
+  const s = { requests: [], invalid: [], sessions: new Map(), intents: new Map(), byKey: new Map(), detached: [], refunds: [], transfers: [], reversals: [], mode: 'ok', n: 0 };
   const srv = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -62,6 +62,28 @@ export async function fakeStripe(port) {
       const r = { id: id('re'), object: 'refund', status: 'succeeded', payment_intent: p.payment_intent };
       s.refunds.push(r);
       return send(200, r);
+    }
+    // Every connected account is complete and may be paid at once.
+    const account = (x) => ({ id: x, object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true, requirements: { currently_due: [], past_due: [] } });
+    if (req.method === 'POST' && url.pathname === '/v1/accounts') return send(200, account('acct_fake1'));
+    if ((m = url.pathname.match(/^\/v1\/accounts\/([^/]+)$/))) return send(200, account(m[1]));
+    if (req.method === 'POST' && url.pathname === '/v1/transfers') {
+      const r = s.byKey.get(key) ?? { id: id('tr'), object: 'transfer', amount: Number(p.amount), destination: p.destination, bookingId: p['metadata[bookingId]'] };
+      if (!s.byKey.has(key)) s.transfers.push(r);
+      s.byKey.set(key, r);
+      return send(200, r);
+    }
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/v1\/transfers\/([^/]+)\/reversals$/))) {
+      if (s.mode === 'no_reversal') return send(400, { error: { type: 'invalid_request_error', code: 'balance_insufficient', message: 'Insufficient funds' } });
+      const r = { id: id('trr'), object: 'transfer_reversal', amount: Number(p.amount), transfer: m[1] };
+      s.reversals.push(r);
+      // Done, but the answer never arrives (however often the same request is repeated).
+      if (s.mode === 'lost_reversal') return send(500, { error: { type: 'api_error', message: 'lost' } });
+      return send(200, r);
+    }
+    if (req.method === 'GET' && (m = url.pathname.match(/^\/v1\/transfers\/([^/]+)$/))) {
+      const back = s.reversals.filter((r) => r.transfer === m[1]);
+      return send(200, { id: m[1], object: 'transfer', amount_reversed: back.length ? back[0].amount : 0 });
     }
     return send(404, { error: { type: 'invalid_request_error', message: `not faked: ${req.method} ${url.pathname}` } });
   });

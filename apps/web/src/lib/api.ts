@@ -3002,6 +3002,15 @@ export async function apiAdminSetGermanCash(on: boolean): Promise<store.Platform
   return store.platformSettings();
 }
 
+/** Platform switch: commission for businesses (starts only after the notice period). */
+export async function apiAdminSetCommission(on: boolean): Promise<store.PlatformSettings> {
+  if (backendMode() === 'server') {
+    return (await adminFetch('/api/admin/settings', 'PATCH', { commission: on })).settings;
+  }
+  store.setCommission(on);
+  return store.platformSettings();
+}
+
 export async function apiAdminSetRequireApproval(on: boolean): Promise<store.PlatformSettings> {
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { requireApproval: on })).settings;
@@ -3046,7 +3055,8 @@ export interface PayoutStatus {
   disabledReason: string | null;
   waitingCents: number;
   commissionPct: number;
-  freeUntil: string;
+  /** first day a commission applies to this business; null = StyleNow is free for businesses */
+  freeUntil: string | null;
   /** platform rule: the business's own customers never cost commission, however they book */
   ownCustomersFree: boolean;
 }

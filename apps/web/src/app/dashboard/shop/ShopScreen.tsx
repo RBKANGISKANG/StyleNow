@@ -1269,6 +1269,7 @@ function CardHoldPanel({ shopId, onChanged }: { shopId: string; onChanged: (msg:
       <p style={{ fontSize: '0.8rem', marginTop: 10, color: noFees ? 'var(--danger)' : 'var(--ink-soft)' }}>
         {noFees ? t('gk_set_nofee') : t('gk_set_fees', { noshow: s.policy!.noShowFeePercent, late: s.policy!.lateFeePercent, h: s.policy!.freeUntilHours })}
       </p>
+      <p style={{ fontSize: '0.8rem', marginTop: 6, color: 'var(--ink-soft)' }}>{t('gk_set_split')}</p>
     </div>
   );
 }
@@ -1515,7 +1516,7 @@ function PayoutsPanel({ shopId, ownerKey, onChanged }: { shopId: string; ownerKe
   if (!st || !st.configured) return <p className="muted">{t('po_demo')}</p>;
   const ready = st.payoutsEnabled && st.needs.length === 0;
   const locale = lang === 'de' ? 'de-DE' : 'en-GB';
-  const date = new Date(`${st.freeUntil}T12:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
+  const date = st.freeUntil && new Date(`${st.freeUntil}T12:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
   const needs = new Set(st.connected ? st.needs : ['company', 'bank', 'person']);
   const inp = (k: string, label: string, type = 'text') => (
     <label className="stack" style={{ gap: 4 }}>
@@ -1553,9 +1554,15 @@ function PayoutsPanel({ shopId, ownerKey, onChanged }: { shopId: string; ownerKe
         <span className={`badge ${ready ? 'ok' : 'warn'}`}>{ready ? '✓' : '•'}</span>{' '}
         {ready ? t('po_ready') : st.connected ? t('po_pending') : t('po_none')}
       </p>
-      <p className="muted">{t('po_free', { date, pct: st.commissionPct })}</p>
-      {st.ownCustomersFree && <p className="muted po-own">🤝 {t('po_own')}</p>}
-      <p className="muted">🔁 {t('po_replace')}</p>
+      {date ? (
+        <>
+          <p className="muted">{t('po_free', { date, pct: st.commissionPct })}</p>
+          {st.ownCustomersFree && <p className="muted po-own">🤝 {t('po_own')}</p>}
+          <p className="muted">🔁 {t('po_replace')}</p>
+        </>
+      ) : (
+        <p className="muted po-now-free">🎉 {t('po_now_free')}</p>
+      )}
       {st.waitingCents > 0 && !ready && <p><b>{t('po_waiting', { amount: money(st.waitingCents, lang) })}</b></p>}
       {st.deadline && !ready && <p className="muted">{t('po_deadline', { date: new Date(st.deadline).toLocaleDateString(locale) })}</p>}
       {!ready && (
@@ -1739,7 +1746,7 @@ function WebsiteButton({ link, onChanged }: { link: string; onChanged: (msg: str
   );
 }
 
-/** Salon invites salon: 3 more free months per salon that goes live (up to 12), 1 for the newcomer. */
+/** Salon invites salon: 1 more free month per salon that goes live, 1 for the newcomer. They count once a commission starts. */
 function InviteSalonPanel({ shopId, onChanged }: { shopId: string; onChanged: (msg: string) => void }) {
   const { t, lang } = useI18n();
   const [st, setSt] = useState<SalonReferralStats | null>(null);
@@ -1752,7 +1759,7 @@ function InviteSalonPanel({ shopId, onChanged }: { shopId: string; onChanged: (m
   }, [shopId]);
   if (!st) return <p className="muted">…</p>;
   const link = `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/partner?salon_ref=${st.code}`;
-  const until = new Date(`${st.freeUntil}T12:00:00Z`).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const until = st.freeUntil && new Date(`${st.freeUntil}T12:00:00Z`).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   const msg = t('sref_share_text', { link });
   return (
     <div className="stack">
@@ -1774,7 +1781,7 @@ function InviteSalonPanel({ shopId, onChanged }: { shopId: string; onChanged: (m
         <a className="btn btn-soft sm" href={`mailto:?subject=${encodeURIComponent(t('sref_mail_subject'))}&body=${encodeURIComponent(msg)}`}>✉️ {t('po_email')}</a>
       </div>
       <p>
-        <b>{t('sref_stats', { n: st.invited, months: st.bonusMonths })}</b> · {t('sref_free_until', { date: until })}
+        <b>{t('sref_stats', { n: st.invited, months: st.bonusMonths })}</b>{until && ` · ${t('sref_free_until', { date: until })}`}
       </p>
     </div>
   );

@@ -1,5 +1,5 @@
-// Commission rules, end to end over the real API:
-// six free months, "your customers stay yours", the platform switch, the ledger.
+// Free for businesses by default; then the commission rules once it is switched on, end to end over the
+// real API: 30 days' notice, six free months, "your customers stay yours", the platform switch, the ledger.
 import { SHOP, SHOP2, OWNER, admin, book, call, check, complete, finish, freeSlot, inDays, own, stamp, today, browser, pageAs, BASE } from './lib.mjs';
 
 const anna = `dev-e2e-anna-${stamp}`, ben = `dev-e2e-ben-${stamp}`, dora = `dev-e2e-dora-${stamp}`;
@@ -9,20 +9,29 @@ const s0 = await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true,
 check('admin: rule is on', s0.j.settings?.ownCustomersFree === true, JSON.stringify(s0.j));
 check('settings need the admin key', (await call(null, '/api/admin/settings', 'PATCH', { ownCustomersFree: false })).status === 401);
 
+// StyleNow is free for businesses until the platform owner switches a commission on.
+const f0 = await admin('/api/admin/settings', 'PATCH', { commission: false });
+check('no commission by default', s0.j.settings?.commissionFrom === null && f0.j.settings?.commissionFrom === null, JSON.stringify(s0.j));
+check('only the admin may switch it on', (await call(OWNER, '/api/admin/settings', 'PATCH', { commission: true })).status === 401);
+const free1 = await book(`dev-e2e-free-${stamp}`, SHOP.id, SHOP.service, {}, 33);
+const on = await admin('/api/admin/settings', 'PATCH', { commission: true });
+check('switched on: it starts 30 days later; the other switches are untouched', on.j.settings?.commissionFrom === inDays(30) && on.j.settings.ownCustomersFree === true, JSON.stringify(on.j));
+const soon = await book(`dev-e2e-soon-${stamp}`, SHOP.id, SHOP.service, {}, 2);
+
 // Anna first comes through the business's own link, then rebooks inside the app.
-const a1 = await book(anna, SHOP.id, SHOP.service, { source: 'salon_link' }, 2);
+const a1 = await book(anna, SHOP.id, SHOP.service, { source: 'salon_link' }, free1.day + 1);
 const a2 = await book(anna, SHOP.id, SHOP.service, {}, a1.day + 1);
 // Ben finds the business on StyleNow.
 const b1 = await book(ben, SHOP.id, SHOP.service, {}, a2.day + 1);
 // Anna also finds a second business on StyleNow.
-const a3 = await book(anna, SHOP2.id, SHOP2.service, {}, 2, { method: 'card', label: 'Visa ····4242' }); // this business takes a deposit
+const a3 = await book(anna, SHOP2.id, SHOP2.service, {}, 32, { method: 'card', label: 'Visa ····4242' }); // this business takes a deposit
 // The business types in a walk-in with a phone number; the same person later books in the app.
 const w = await freeSlot(OWNER, SHOP.id, SHOP.service, b1.day + 1);
 const walk = await call(OWNER, `/api/shop/${SHOP.id}/bookings`, 'POST', { serviceIds: [SHOP.service], staffId: null, startsAt: w.start, guestName: 'Dora Walk-in', phone: `+49 170 ${String(stamp).slice(-7)}` });
 check('business enters a walk-in', walk.status === 201, JSON.stringify(walk.j));
 const d2 = await book(dora, SHOP.id, SHOP.service, { guestPhone: `0170 ${String(stamp).slice(-7)}` }, w.day + 1);
 
-for (const [shop, id] of [[SHOP.id, a1.id], [SHOP.id, a2.id], [SHOP.id, b1.id], [SHOP2.id, a3.id], [SHOP.id, walk.j.id], [SHOP.id, d2.id]]) {
+for (const [shop, id] of [[SHOP.id, free1.id], [SHOP.id, soon.id], [SHOP.id, a1.id], [SHOP.id, a2.id], [SHOP.id, b1.id], [SHOP2.id, a3.id], [SHOP.id, walk.j.id], [SHOP.id, d2.id]]) {
   const r = await complete(OWNER, shop, id);
   if (!r.ok) check(`complete ${id}`, false, JSON.stringify(r.j));
 }
@@ -31,9 +40,12 @@ const rows1 = await ledger(SHOP.id);
 const rows2 = await ledger(SHOP2.id);
 const mine = async (device) => (await call(device, `/api/me/bookings?deviceId=${device}`)).j.bookings ?? [];
 const refs = new Map();
-for (const dev of [anna, ben, dora]) for (const b of await mine(dev)) refs.set(b.id, b.reference);
+for (const dev of [anna, ben, dora, `dev-e2e-free-${stamp}`, `dev-e2e-soon-${stamp}`]) for (const b of await mine(dev)) refs.set(b.id, b.reference);
 const row = (rows, id) => rows.find((r) => r.reference === refs.get(id));
 
+const freeRow = row(rows1, free1.id), soonRow = row(rows1, soon.id);
+check('booked while free: stays free after the switch', freeRow?.origin === 'stylenow' && freeRow.commissionCents === 0, JSON.stringify(freeRow));
+check('a visit inside the 30 days is free too', soonRow?.origin === 'stylenow' && soonRow.commissionCents === 0, JSON.stringify(soonRow));
 check('link booking: own customer, no commission', row(rows1, a1.id)?.origin === 'own' && row(rows1, a1.id)?.commissionCents === 0, JSON.stringify(row(rows1, a1.id)));
 check('same customer rebooks in the app: still own, no commission', row(rows1, a2.id)?.origin === 'own' && row(rows1, a2.id)?.commissionCents === 0, JSON.stringify(row(rows1, a2.id)));
 const benRow = row(rows1, b1.id);
@@ -60,7 +72,7 @@ check('rule back on; approval switch untouched', back.j.settings?.ownCustomersFr
 // Cancel a StyleNow booking and type the guest in again yourself: still a StyleNow booking.
 {
   const eva = `dev-e2e-eva-${stamp}`, tel = `176 ${String(stamp).slice(-7)}`;
-  const e1 = await book(eva, SHOP.id, SHOP.service, { guestName: 'Eva Umgehung', guestPhone: `0${tel}` }, 3);
+  const e1 = await book(eva, SHOP.id, SHOP.service, { guestName: 'Eva Umgehung', guestPhone: `0${tel}` }, a5.day + 1);
   await call(OWNER, `/api/shop/${SHOP.id}/bookings/${e1.id}/status`, 'POST', { status: 'cancelled_by_shop' });
   const enter = async (guestName, phone) => {
     const at = await freeSlot(OWNER, SHOP.id, SHOP.service, e1.day);
@@ -118,6 +130,11 @@ await ad.page.waitForTimeout(1500);
 check('admin shows the "Own customers stay free" switch', await ad.page.getByText('Own customers stay free').isVisible().catch(() => false));
 const sw = ad.page.locator('label.adm-own input[type=checkbox]');
 check('…and it is on', await sw.isChecked().catch(() => false));
+const comm = ad.page.locator('label.adm-commission');
+check('admin shows when the commission starts', (await comm.locator('input').isChecked()) && /12 % from/.test(await comm.innerText()), await comm.innerText().catch(() => ''));
+await comm.locator('.switch').click();
+await ad.page.waitForTimeout(1200);
+check('…and the owner can make StyleNow free again', !(await comm.locator('input').isChecked()) && /free for businesses/.test(await comm.innerText()) && (await admin('/api/admin/settings')).j.settings?.commissionFrom === null, await comm.innerText().catch(() => ''));
 await ad.page.goto(BASE + '/admin/growth', { waitUntil: 'networkidle' });
 await ad.page.waitForTimeout(1200);
 const freeInput = ad.page.locator('label', { hasText: 'Commission-free months' }).locator('input');
@@ -130,7 +147,8 @@ check('…and a longer free period lowers the value', before && after && before 
 check('no page errors (admin)', ad.errors.length === 0, ad.errors.join(' | '));
 const pp = await pageAs(b, `dev-e2e-partner-${stamp}`);
 await pp.page.goto(BASE + '/partner', { waitUntil: 'networkidle' });
-check('partner page says 6 months, not 12', (await pp.page.locator('body').innerText()).includes('first 6 months') && !(await pp.page.locator('body').innerText()).includes('first 12 months'));
+const pitch = await pp.page.locator('body').innerText();
+check('partner page says free, and promises no months or rate', pitch.includes('no monthly fee, no commission') && !/first \d+ months|12 %/.test(pitch));
 check('no page errors (partner)', pp.errors.length === 0, pp.errors.join(' | '));
 await b.close();
 finish('money');

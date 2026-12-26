@@ -12,7 +12,7 @@ import { fakeStripe, mailbox } from './fakes.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 8313;
 process.env.E2E_BASE = `http://localhost:${PORT}`;
-const { BASE, SHOP, OWNER, browser, call, check, finish, freeSlot, own, pageAs, stamp } = await import('./lib.mjs');
+const { BASE, SHOP, OWNER, admin, browser, call, check, finish, freeSlot, own, pageAs, stamp } = await import('./lib.mjs');
 
 const dir = mkdtempSync(join(tmpdir(), 'stylenow-e2e-'));
 const clock = join(dir, 'clock');
@@ -137,6 +137,8 @@ async function main() {
   check('the owner gives the fee back — once', w.j.feeCharge?.status === 'refunded' && w2.ok && stripe.refunds.length === 1, JSON.stringify([w.j, w2.j, stripe.refunds.length]));
   check('…and the guest hears about it', await until(() => box.to(a.email).some((m) => /zurückerstattet/.test(m.subject))));
 
+  check('…a business without a payout account got no half, so nothing is taken back', stripe.transfers.length === 0 && stripe.reversals.length === 0);
+
   // ---- the bank says no
   const d = guest();
   const y = await guaranteed(d);
@@ -150,6 +152,17 @@ async function main() {
   const re = await fee(y.id, 'retry');
   check('trying again works, as a new attempt', re.j.feeCharge?.status === 'paid' && charges().at(-1).key !== before && stripe.detached.includes(y.pm), JSON.stringify(re.j));
 
+  // ---- half of the fee is the business's
+  const cardFee = (c) => Math.round(c * 0.015) + 25;
+  /** Half of the fee, minus the business's part of the card fee. */
+  const share = (c) => Math.round(c / 2) - Math.round((cardFee(c) * Math.round(c / 2)) / c);
+  const sent = (id) => stripe.transfers.filter((t) => t.bookingId === id);
+  check('no payout account yet: the half waits', sent(y.id).length === 0);
+  const owed = async () => ((await admin('/api/admin/shops?from=2026-01-01&to=2030-01-01')).j.rows ?? []).find((r) => r.shopId === SHOP.id)?.owedCents;
+  const conn = await call(OWNER, '/api/stripe/connect', 'POST', { shopId: SHOP.id, ownerKey: OWNER, company: { legalName: 'Test GmbH' } });
+  check('business connected: the waiting half is sent, once', conn.j.payoutsEnabled === true && conn.j.freeUntil === null && (await until(() => sent(y.id).length)) === 1 && sent(y.id)[0].amount === share(y.h.guarantee.noShowCents) && sent(y.id)[0].destination === 'acct_fake1', JSON.stringify([conn.j, stripe.transfers]));
+  check('…and nothing for the fee that was given back', sent(x.id).length === 0);
+
   // ---- Stripe took the money but the answer got lost
   const e = guest();
   const z = await guaranteed(e);
@@ -161,8 +174,13 @@ async function main() {
   stripe.mode = 'ok';
   await moveTo(now() + 11 * 60e3);
   await until(async () => (await mine(e.dev, z.id)).feeCharge?.status === 'paid');
+  check('…and only then the business gets its half', (await until(() => sent(z.id).length)) === 1 && sent(z.id)[0].amount === share(z.h.guarantee.noShowCents), JSON.stringify(sent(z.id)));
   const hits = [...stripe.intents.values()].filter((i) => i.metadata.bookingId === z.id);
   check('…the server asks again and finds the one charge', (await mine(e.dev, z.id)).feeCharge?.status === 'paid' && hits.length === 1, `${hits.length} charges`);
+  stripe.mode = 'lost_reversal';
+  await fee(z.id, 'waive');
+  stripe.mode = 'ok';
+  check('fee given back, Stripe takes the half back but its answer gets lost: not deducted a second time', stripe.reversals.some((r) => r.transfer === sent(z.id)[0].id) && (await owed()) === 0, String(await owed()));
 
   // ---- cancelling
   const f = guest();
@@ -178,6 +196,13 @@ async function main() {
   check('cancelling late: the warning names fee and card, nothing charged yet', pre.j.feeCents === l.h.guarantee.lateCents && /4242/.test(pre.j.cardLabel) && charges().length === n0, JSON.stringify(pre.j));
   const late = await cancel(g, l.id, false);
   check('…then the late fee is charged', late.j.feeCharge?.status === 'paid' && Number(charges().at(-1).p.amount) === l.h.guarantee.lateCents, JSON.stringify(late.j));
+  check('…and shared: half for the business', sent(l.id).length === 1 && sent(l.id)[0].amount === share(l.h.guarantee.lateCents), JSON.stringify(sent(l.id)));
+  const r0 = stripe.refunds.length;
+  await fee(l.id, 'waive');
+  await fee(l.id, 'waive');
+  const back = stripe.reversals.filter((v) => v.transfer === sent(l.id)[0]?.id);
+  check('fee given back: the guest gets all of it, the business\'s half is taken back once', stripe.refunds.length === r0 + 1 && back.length === 1 && back[0].amount === sent(l.id)[0].amount && sent(l.id).length === 1, JSON.stringify(back));
+  check('cancelled in time: nothing to share', sent(c.id).length === 0);
   const sc = guest();
   const o = await guaranteed(sc);
   const n1 = charges().length;
@@ -349,15 +374,28 @@ async function main() {
   const feeBtn = row.getByRole('button', { name: /Gebühr von 32,00.*abgebucht/ });
   await feeBtn.waitFor({ timeout: 8000 }).catch(() => {});
   check('…then charges it and says so in the list', (await feeBtn.isVisible().catch(() => false)) && charges().length === nCharges + 1);
+  check('…and names the half that belongs to the business', await row.getByText(/Deine Hälfte: 16,00/).isVisible().catch(() => false), await row.innerText().catch(() => ''));
+  check('…which is on its way', (await until(() => sent(k.id).length)) === 1);
   await feeBtn.click();
+  check('the open appointment names it too', await op.page.locator('.ap-note').getByText(/Deine Hälfte: 16,00/).isVisible().catch(() => false));
+  if (process.env.E2E_SHOTS) await op.page.screenshot({ path: join(process.env.E2E_SHOTS, 'half.png') });
+  stripe.mode = 'no_reversal'; // the business has already spent it
   await op.page.getByRole('button', { name: 'Gebühr zurückgeben' }).click();
   check('…and can give it back there', await until(async () => (await mine(late2.dev, k.id)).feeCharge?.status === 'refunded'));
+  check('…its half cannot be taken back: it is deducted from the next payout', await until(async () => (await owed()) === sent(k.id)[0].amount), String(await owed()));
+  stripe.mode = 'ok';
 
   await op.page.goto(BASE + '/dashboard/shop', { waitUntil: 'networkidle' });
   await pick();
   const tog = op.page.getByRole('checkbox', { name: 'Karte verlangen' });
   await tog.waitFor({ state: 'attached', timeout: 10000 });
   check('settings: the guarantee is on, with the fees spelled out', (await tog.isChecked()) && (await op.page.getByText('Nichterscheinen 100 %').isVisible()));
+  const freeNote = op.page.locator('.po-now-free');
+  await freeNote.waitFor({ timeout: 8000 }).catch(() => {});
+  const nowText = (await freeNote.count()) ? await freeNote.innerText() : '';
+  check('settings: the payout panel says free, with the 50/50 split', nowText.includes('keine Provision') && nowText.includes('50/50') && !nowText.includes('12'), nowText);
+  if (process.env.E2E_SHOTS && nowText) await freeNote.locator('xpath=ancestor::section[1]').screenshot({ path: join(process.env.E2E_SHOTS, 'payout.png') });
+  check('settings: the 50/50 split is written there', await op.page.getByText('Von jeder bezahlten Gebühr bekommst du die Hälfte').isVisible());
   await op.page.getByRole('checkbox', { name: 'Nach dem Besuch um eine Bewertung bitten' }).evaluate((el) => el.click());
   check('settings: the review email can be switched off', await until(async () => (await call(OWNER, `/api/shop/${SHOP.id}/policies/owner`)).j.autoMessages?.review === false));
   await op.page.getByRole('button', { name: 'Kalender-Link erstellen' }).click();

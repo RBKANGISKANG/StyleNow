@@ -22,9 +22,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     // A shop calling a visit off owes the money back — send it, don't just
     // write it down. No-ops when the visit was never paid by card.
     const sent = b.status === 'completed' ? 0 : await refundThroughStripe(params.bid);
-    // The visit happened: now the salon is paid. A no-show fee stays with the platform.
+    // The visit happened: now the salon is paid.
     if (b.status === 'completed') await sendPayout(params.bid);
-    // A no-show with a card on file: take the agreed fee. In every other case the card is deleted.
+    // A no-show with a card on file: take the agreed fee (the salon gets half). In every other case the card is deleted.
     await chargeFee(params.bid);
     return NextResponse.json({
       id: b.id,

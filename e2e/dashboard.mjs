@@ -9,7 +9,7 @@ const customers = async () => (await call(OWNER, `/api/shop/${SHOP.id}/customers
 
 const claim = await own(OWNER, SHOP.id);
 check('owner is connected to the business', claim.ok, JSON.stringify(claim.j));
-await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true, requireApproval: false });
+await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true, requireApproval: false, commission: true }); // starts in 30 days: the visits it matters for are booked after that
 
 // A visit for the Today screen: the earliest free time (today, or the next open day).
 const guest = `dev-e2e-ines-${stamp}`, guestName = `Ines E2E ${stamp}`;
@@ -147,7 +147,7 @@ const imp = await call(OWNER, `/api/shop/${SHOP.id}/customers`, 'POST', {
   ],
 });
 check('owner imports over the API: 2 added, the row without phone or email skipped', imp.ok && imp.j.added === 2 && imp.j.skipped === 1 && imp.j.total === 2, JSON.stringify(imp.j));
-const j1 = await book(jana, SHOP.id, SHOP.service, { guestName: 'Jana', guestPhone: `+49 163 ${tail}` }, 3); // same number, written differently
+const j1 = await book(jana, SHOP.id, SHOP.service, { guestName: 'Jana', guestPhone: `+49 163 ${tail}` }, 32); // same number, written differently
 const k1 = await book(karl, SHOP.id, SHOP.service, { guestName: 'Karl', guestEmail: `KARL-${stamp}@example.test` }, j1.day + 1);
 const l2 = await book(lars, SHOP.id, SHOP.service, { guestName: 'Lars', guestPhone: `0164 ${tail}` }, k1.day + 1); // nobody the business knows
 for (const x of [visit, j1, k1, l2]) {
@@ -168,4 +168,5 @@ check('in the customer list the imported person and their booking are one record
 const clear = await call(OWNER, `/api/shop/${SHOP.id}/customers`, 'DELETE');
 const rows2 = await ledger();
 check('removing the list later does not change what was agreed for past bookings', clear.ok && line(rows2, j1)?.origin === 'own' && line(rows2, j1)?.commissionCents === 0 && (await customers()).imported === 0, JSON.stringify(line(rows2, j1)));
+await admin('/api/admin/settings', 'PATCH', { commission: false }); // back to free for businesses
 finish('dashboard');

@@ -503,6 +503,9 @@ function TodayTab({ shopId }: { shopId: string }) {
                             💳 {t(`gk_shop_${b.feeCharge.status}` as MsgKey, { fee: money(b.feeCharge.cents, lang) })}
                           </button>
                         )}
+                        {b.feeShareCents > 0 && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--ink-soft)', marginTop: 4 }}>{t('gk_shop_share', { amount: money(b.feeShareCents, lang) })}</div>
+                        )}
                       </td>
                       <td>
                         {['confirmed', 'pending_payment'].includes(b.status) && (

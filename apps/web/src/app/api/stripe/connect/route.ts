@@ -44,7 +44,7 @@ async function view(shopId: string) {
     disabledReason: needs.disabledReason,
     waitingCents: waitingPayouts(shopId).reduce((n, b) => n + (b.payout?.cents ?? 0), 0),
     commissionPct: PLATFORM_COMMISSION_PCT,
-    freeUntil: commissionFreeUntil(shopId),
+    freeUntil: platformSettings().commissionFrom ? commissionFreeUntil(shopId) : null,
     ownCustomersFree: platformSettings().ownCustomersFree,
   };
 }

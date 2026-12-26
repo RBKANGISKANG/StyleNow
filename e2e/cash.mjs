@@ -28,13 +28,14 @@ const r7 = await buyCard();
 check('off: a prepaid card cannot be bought "at the salon"', Boolean(offer?.id) && !r7.ok && r7.j.error === 'cash_off', JSON.stringify(r7.j));
 
 const visit = await book(guest, SHOP.id, SHOP.service, { guestName: `Cash ${stamp}` }, 40);
+const visitDay = inDays(visit.day);
+const z0 = (await call(OWNER, `/api/shop/${SHOP.id}/revenue?close=${visitDay}`)).j; // other suites may have visits on this day
 const done = await call(OWNER, `/api/shop/${SHOP.id}/bookings/${visit.id}/status`, 'POST', { status: 'completed', settledBy: 'cash' });
 check('off: the visit still completes', done.ok && done.j.status === 'completed', JSON.stringify(done.j));
 const mine = (await call(guest, `/api/me/bookings?deviceId=${guest}`)).j.bookings?.find((x) => x.id === visit.id);
 check('off: a visit paid at the salon is completed but not marked as paid', mine?.status === 'completed' && mine.paidCents === 0, JSON.stringify({ s: mine?.status, p: mine?.paidCents }));
-const visitDay = inDays(visit.day);
 const z = (await call(OWNER, `/api/shop/${SHOP.id}/revenue?close=${visitDay}`)).j;
-check('off: the daily summary puts it in the salon’s own till', z.ownTillCents === mine?.totalCents && z.byMethod?.length === 0 && z.completedCount === 1, JSON.stringify(z));
+check('off: the daily summary puts it in the salon’s own till', z.ownTillCents - z0.ownTillCents === mine?.totalCents && z.byMethod?.length === z0.byMethod?.length && z.completedCount === z0.completedCount + 1, JSON.stringify([z0, z]));
 
 const b = await browser();
 const { page, errors } = await pageAs(b, OWNER);

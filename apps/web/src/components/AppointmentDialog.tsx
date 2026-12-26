@@ -49,6 +49,7 @@ export interface DialogBooking {
   /** card left as a guarantee, what a no-show would cost, and what became of the fee */
   cardLabel?: string | null;
   noShowFeeCents?: number;
+  feeShareCents?: number;
   feeCharge?: { status: string; cents: number } | null;
   /** what the customer showed the stylist, and what was sold with the visit */
   refPhotos?: Array<{ id: string; dataUrl: string; caption: string }>;
@@ -308,6 +309,7 @@ export function AppointmentDialog({
             {fee ? (
               <div className="ap-note">
                 <strong>💳 {t(`gk_shop_${fee.status}` as MsgKey, { fee: money(fee.cents, lang) })}</strong>
+                {fee.status === 'paid' && (booking.feeShareCents ?? 0) > 0 && <p>{t('gk_shop_share', { amount: money(booking.feeShareCents!, lang) })}</p>}
                 {(fee.status === 'failed' || fee.status === 'paid') && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                     {fee.status === 'failed' && (

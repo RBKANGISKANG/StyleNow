@@ -23,6 +23,7 @@ import {
   guaranteeText,
   recordCardOnFile,
   shopById,
+  takeBackFeePayout,
   undoFeeRefund,
   waiveFee,
   confirmBooking,
@@ -31,6 +32,7 @@ import {
   markStripeRefunded,
   recordStripeCharge,
   setPayoutAccount,
+  oweCommission,
   preparePayout,
   markPayout,
   waitingPayouts,
@@ -252,7 +254,8 @@ export function syncPayoutAccount(shopId: string, acct: Stripe.Account) {
 }
 
 /**
- * Send the salon its share of a visit that happened. Never throws: a failed
+ * Send the salon its share of a visit that happened, or its half of a fee that
+ * was paid. Never throws: a failed
  * transfer is marked 'failed' and retried when the salon's account next
  * updates (or the shop re-completes). Stripe's idempotency key makes a
  * double call harmless.
@@ -350,6 +353,8 @@ export async function chargeFee(bookingId: string): Promise<void> {
   const r = beginFeeCharge(bookingId);
   if (r) await runFeeCharge(bookingId, r.cents, r.attempt, r.card);
   await dropUnneededCard(bookingId);
+  // The salon's half of whatever was kept; a completed visit has been paid out already.
+  if (getBooking(bookingId)?.status !== 'completed') await sendPayout(bookingId);
 }
 
 async function runFeeCharge(bookingId: string, cents: number, attempt: number, card: { label: string; customerId?: string; paymentMethodId?: string }): Promise<void> {
@@ -391,6 +396,8 @@ async function runFeeCharge(bookingId: string, cents: number, attempt: number, c
 /** The business gives the fee back (or drops one that was never collected). */
 export async function giveFeeBack(shopId: string, bookingId: string): Promise<void> {
   const label = getBooking(bookingId)?.cardOnFile?.label ?? '';
+  // A transfer that got no answer earlier is finished first (same idempotency key), so there is something to take back.
+  if (getBooking(bookingId)?.shopId === shopId && getBooking(bookingId)?.payout?.status === 'pending') await sendPayout(bookingId);
   const { refundCents, paymentIntentId } = waiveFee(shopId, bookingId);
   if (refundCents > 0 && paymentIntentId) {
     try {
@@ -401,8 +408,25 @@ export async function giveFeeBack(shopId: string, bookingId: string): Promise<vo
     }
   }
   const b = getBooking(bookingId);
-  if (b && refundCents > 0) await tellFee('refunded', b, refundCents, label);
+  if (b && refundCents > 0) {
+    await takeBackSalonHalf(shopId, bookingId);
+    await tellFee('refunded', b, refundCents, label);
+  }
   await dropUnneededCard(bookingId);
+  await sendPayout(bookingId); // a kept voucher part is still shared
+}
+
+/** The guest has the fee back, so the salon's half comes back too: from its Stripe account, or else from its next payout. */
+async function takeBackSalonHalf(shopId: string, bookingId: string): Promise<void> {
+  const t = takeBackFeePayout(bookingId);
+  if (!t) return;
+  try {
+    await stripe().transfers.createReversal(t.transferId, { amount: t.cents, metadata: { bookingId, kind: 'guarantee_fee' } }, { idempotencyKey: `fee-reversal-${t.transferId}` });
+  } catch {
+    // The answer may have got lost after Stripe did it: look before deducting the same money again.
+    const done = await stripe().transfers.retrieve(t.transferId).then((x) => x.amount_reversed >= t.cents, () => false);
+    if (!done) oweCommission(shopId, t.cents);
+  }
 }
 
 /** Every few minutes: finish charges that got no answer, and delete cards nobody needs any more. */
@@ -410,6 +434,7 @@ export async function sweepCards(): Promise<void> {
   for (const p of feeChargesPending(10 * 60e3)) {
     await runFeeCharge(p.bookingId, p.cents, p.attempt, p.card);
     await dropUnneededCard(p.bookingId);
+    await sendPayout(p.bookingId);
   }
   for (const b of bookingsWithStaleCards()) await dropUnneededCard(b.id);
 }
