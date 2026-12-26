@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","Revisamos cada local a mano, normalmente en 2 días hábiles. Recibirás noticias nuestras en {email}.","","",""
 "p_pending","Application {ref} · under review","Solicitud {ref} · en revisión","","",""
 "p_required","Please fill the highlighted required fields.","Rellena los campos obligatorios resaltados.","","",""
+"adm_cash","Cash functions for German salons","Funciones de efectivo para salones alemanes","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Activado: los salones alemanes pueden marcar visitas como pagadas en efectivo, llevar un libro de caja y vender tarjetas regalo en el mostrador. Consulta a un asesor fiscal antes de activarlo.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Desactivado: los salones alemanes registran el efectivo en su propia caja. Las reservas y los pagos online funcionan como siempre.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Los pagos en efectivo y las tarjetas regalo vendidas en el mostrador se registran en la caja de tu salón. Las reservas y los pagos online siguen en StyleNow como siempre.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","No están a la venta por ahora: estas tarjetas aún no se pueden pagar online. Las ya vendidas siguen siendo válidas.","","",""

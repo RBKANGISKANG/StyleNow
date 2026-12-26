@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","Verificăm fiecare salon manual — de obicei în 2 zile lucrătoare. Vei primi vești de la noi la {email}.","","",""
 "p_pending","Application {ref} · under review","Cererea {ref} · în curs de verificare","","",""
 "p_required","Please fill the highlighted required fields.","Completează câmpurile obligatorii evidențiate.","","",""
+"adm_cash","Cash functions for German salons","Funcții de numerar pentru saloanele germane","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Pornit: saloanele germane pot marca vizitele ca plătite în numerar, pot ține un registru de casă și pot vinde carduri cadou la recepție. Întreabă un consultant fiscal înainte de a porni.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Oprit: saloanele germane înregistrează numerarul în propria casă de marcat. Programările și plățile online funcționează ca de obicei.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Plățile în numerar și cardurile cadou vândute la recepție se înregistrează în casa de marcat a salonului. Programările și plățile online trec prin StyleNow ca de obicei.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Momentan nu se vând: aceste carduri nu pot fi plătite încă online. Cardurile deja vândute rămân valabile.","","",""

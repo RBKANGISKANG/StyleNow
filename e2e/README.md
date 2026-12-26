@@ -16,6 +16,7 @@ service postgresql start
 # 3. the suites
 node e2e/money.mjs        # commission rules: six free months, own customers, the platform switch, ledger
 node e2e/booking.mjs      # customer journey in the browser (book, pay at the salon / demo card, cancel) + booking API rules
+node e2e/cash.mjs         # cash functions of German salons: off by default, admin switch
 node e2e/auth.mjs         # accounts: register, session cookie, login, profile, password, GDPR export and delete
 node e2e/dashboard.mjs    # business side: Today + checklist, customer list and CSV import, access, "imported stays yours"
 node e2e/pages.mjs        # every screen on desktop/English and phone/German: errors, hydration, 5xx, sideways overflow; SEO

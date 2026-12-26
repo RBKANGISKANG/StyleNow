@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { estimatedWaitMin, membersOfShop, publicQueue, shopBadges, shopById, shopCountry } from '@/core/store';
+import { cashFunctionsOn, estimatedWaitMin, membersOfShop, publicQueue, shopBadges, shopById, shopCountry } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +12,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
     members: membersOfShop(params.id),
     slug: shopById(params.id)?.slug ?? null,
     country: shopCountry(params.id),
+    cash: cashFunctionsOn(params.id),
     badges: shopBadges(params.id),
   });
 }
