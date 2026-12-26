@@ -62,6 +62,11 @@ setLocalPersistence(false);
 assert.equal(storeAll.platformSettings().germanCash, false, 'cash is off for German salons until the platform says otherwise');
 storeAll.setGermanCash(true);
 
+// StyleNow is free for businesses by default (tested at the end); the commission rules below need it on.
+assert.equal(storeAll.platformSettings().commissionFrom, null, 'no commission until the platform says otherwise');
+storeAll.setCommission(true, Date.parse('2026-01-30T12:00:00Z'));
+assert.equal(storeAll.platformSettings().commissionFrom, '2026-03-01', 'it starts 30 days after the switch');
+
 assert.ok(luhnValid('4242 4242 4242 4242'), 'Stripe’s Visa test PAN is Luhn-valid');
 assert.ok(luhnValid('5555 5555 5555 4444'), 'Mastercard test PAN');
 assert.ok(luhnValid('3782 822463 10005'), 'Amex test PAN');
@@ -470,9 +475,10 @@ const rhythmIds: string[] = [];
 assert.equal(rhythmIds.length, 4, 'fixture: four seats');
 // Backdate three into a clean 28-day rhythm; the fourth stays for later.
 const gaps = [84, 56, 28];
+const rhythmNow = Date.now(); // read once: a millisecond between the reads would make the last gap longer than 28 days
 for (let i = 0; i < 3; i++) {
   const b = getBooking(rhythmIds[i])!;
-  b.startsAt = Date.now() - gaps[i] * 864e5;
+  b.startsAt = rhythmNow - gaps[i] * 864e5;
   b.endsAt = b.startsAt + 45 * 60000;
   setBookingStatus(shop.id, b.id, 'completed');
 }
@@ -3317,6 +3323,249 @@ if (walkInShop()) {
   assert.equal(getBooking(b)!.settledBy, 'cash', 'switched on, everything is back');
   assert.equal(dayCloseReport(de.id, isoDateOf(getBooking(b)!.startsAt)).ownTillCents, null);
   deleteCashEntry(de.id, iso, kept.id);
+}
+
+// ---- free for businesses: the commission switch, its notice period, and the 50/50 split of fees ----
+{
+  const S = storeAll;
+  const shop = allShops().find((x) => x.id === 'shop-fadehouse')!;
+  const svc = effectiveServices(shop.id)[0];
+  const DAY = 864e5, HOUR = 36e5;
+  let day = 40;
+  const book = (device: string, pay: { method: 'card' | 'at_salon'; label: string }, extra: Record<string, unknown> = {}) => {
+    for (; day <= 200; day++) {
+      const sl = availability(shop.id, [svc.id], addDays(todayIso(), day), device).slots[0];
+      if (!sl) continue;
+      day++;
+      const h = createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: sl.start, deviceId: device, guestName: 'F', idempotencyKey: `free-${device}`, ...extra });
+      if (pay.method === 'at_salon') S.recordCardOnFile(h.bookingId, { label: 'Visa ····4242', consentText: 'I agree', customerId: 'cus_f', paymentMethodId: `pm_${device}` });
+      return confirmBooking(h.bookingId, pay);
+    }
+    throw new Error('no slot');
+  };
+  const CARD = { method: 'card', label: 'Visa ····4242' } as const, SALON = { method: 'at_salon', label: 'At the salon' } as const;
+
+  // --- off: nobody pays, not even a booking made while a commission applied
+  const old = book('dev-free-old', CARD);
+  assert.equal(old.commissionPct, 12);
+  S.setCommission(false);
+  assert.equal(S.platformShareCents(old), 0, 'switched off: free at once');
+  const free = book('dev-free-new', CARD);
+  assert.equal(free.commissionPct, 0);
+  assert.equal(S.salonReferralStats(shop.id).freeUntil, null);
+
+  // --- on again: 30 days' notice, and what exists stays free for good
+  S.setCommission(true);
+  const from = addDays(todayIso(), 30);
+  assert.equal(S.platformSettings().commissionFrom, from);
+  assert.equal(S.commissionPctOn(shop.id, addDays(from, -1)), 0, 'nothing inside the notice period');
+  assert.ok(S.commissionFreeUntil(shop.id) >= from);
+  assert.equal(S.commissionPctOn(shop.id, S.commissionFreeUntil(shop.id)), 12);
+  assert.equal(S.platformShareCents(old) + S.platformShareCents(free), 0, 'bookings that existed at the switch stay free');
+  S.setCommission(true, Date.now() - 90 * DAY);
+  assert.equal(S.platformSettings().commissionFrom, from, 'switching on twice does not move the date');
+  S.setCommission(false);
+
+  // --- a no-show fee from the card on file: half each, card fee shared
+  S.setPayoutAccount(shop.id, { accountId: 'acct_FeeTest', chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true });
+  S.oweCommission(shop.id, -S.commissionOwedBy(shop.id)); // fixture: nothing open from the tests above
+  const ns = book('dev-fee-ns', SALON);
+  ns.startsAt = Date.now() - HOUR;
+  ns.endsAt = Date.now() - HOUR / 2;
+  const kept0 = dayCloseReport(shop.id, isoDateOf(ns.startsAt)).feesCents;
+  setBookingStatus(shop.id, ns.id, 'no_show');
+  const kept = () => dayCloseReport(shop.id, isoDateOf(ns.startsAt)).feesCents - kept0;
+  assert.equal(S.feeHeldCents(ns), 0, 'agreed is not paid');
+  assert.equal(kept(), 0, 'so the daily summary does not list it');
+  const { cents } = S.beginFeeCharge(ns.id)!;
+  assert.equal(S.preparePayout(ns.id), null, 'no payout while the charge runs');
+  S.finishFeeCharge(ns.id, { ok: false, error: 'declined' });
+  assert.equal(S.preparePayout(ns.id), null, 'or after the card was declined');
+  S.beginFeeCharge(ns.id);
+  S.finishFeeCharge(ns.id, { ok: true, paymentIntentId: 'pi_f' });
+  const half = Math.round(cents / 2);
+  const p = S.preparePayout(ns.id)!;
+  const cardFee = S.cardFeeCents(cents);
+  assert.equal(p.receivedCents, cents);
+  assert.equal(p.cents + p.cardFeeCents!, half, 'the salon gets half, minus its part of the card fee');
+  assert.equal(p.platformCents, cents - half);
+  assert.equal(p.cardFeeCents! + p.platformFeeCents!, cardFee);
+  assert.ok(Math.abs(p.cardFeeCents! - cardFee / 2) <= 1);
+  assert.equal(kept(), half, 'the daily summary shows the salon its half');
+  assert.equal(S.dashboardOverview(shop.id, isoDateOf(ns.startsAt)).bookings.find((x) => x.id === ns.id)!.feeShareCents, half);
+  assert.equal(S.bookingLedger(shop.id, isoDateOf(ns.startsAt), isoDateOf(ns.startsAt)).find((r) => r.reference === ns.reference)!.feeCents, half);
+  assert.throws(() => S.waiveFee(shop.id, ns.id), /in_progress/, 'not while the transfer is on its way');
+  S.markPayout(ns.id, { status: 'sent', transferId: 'tr_1' });
+  assert.equal(S.preparePayout(ns.id)!.status, 'sent', 'paid out once');
+
+  // --- the salon gives the fee back: its half goes back too
+  assert.equal(S.waiveFee(shop.id, ns.id).refundCents, cents);
+  assert.deepEqual(S.takeBackFeePayout(ns.id), { transferId: 'tr_1', cents: p.cents });
+  assert.equal(S.takeBackFeePayout(ns.id), null, 'and only once');
+  assert.equal(S.preparePayout(ns.id), null);
+  assert.equal(kept(), 0);
+
+  // --- paid online, cancelled too late: the kept part is shared, the refunded part never
+  const late = book('dev-fee-late', CARD);
+  late.policySnapshot = { ...late.policySnapshot, freeUntilHours: 24, lateFeePercent: 50 };
+  late.startsAt = Date.now() + HOUR;
+  const paid = late.paidCents;
+  late.stripe = { sessionId: 's', paymentIntentId: 'p', chargedCents: paid, refundedCents: 0 };
+  cancelBooking(late.id, { preview: false, by: 'customer' });
+  const fee = late.cancellation!.feeCents;
+  assert.ok(fee > 0 && fee <= paid, 'fixture: a late fee is kept');
+  assert.equal(S.feeHeldCents(late), fee, 'a refund that has not gone out yet is still the guest’s money');
+  late.stripe.refundedCents = paid - fee;
+  assert.equal(S.computeSalonPayout(late).platformCents, fee - Math.round(fee / 2));
+
+  // --- money still owed is collected from it, and open again when the fee goes back
+  S.oweCommission(shop.id, 100);
+  const p2 = S.preparePayout(late.id)!;
+  assert.equal(p2.nettedOwedCents, 100);
+  assert.equal(S.commissionOwedBy(shop.id), 0);
+  S.markPayout(late.id, { status: 'held' });
+  assert.equal(S.takeBackFeePayout(late.id), null, 'nothing was transferred yet');
+  assert.equal(S.commissionOwedBy(shop.id), 100);
+
+  // --- cancelled in time, or by the salon: nothing to share
+  const early = book('dev-fee-early', CARD);
+  early.startsAt = Date.now() + 30 * DAY;
+  cancelBooking(early.id, { preview: false, by: 'customer' });
+  assert.equal(S.preparePayout(early.id), null);
+  const byShop = book('dev-fee-shop', CARD);
+  byShop.startsAt = Date.now() + HOUR;
+  setBookingStatus(shop.id, byShop.id, 'cancelled_by_shop');
+  assert.equal(S.preparePayout(byShop.id), null);
+  S.setCommission(true, Date.parse('2026-01-30T12:00:00Z'));
+}
+
+// ---------------------------------------------------------------------------
+// StyleNow's booking fee: off by default, only for customers StyleNow brought,
+// and never part of the salon's money
+// ---------------------------------------------------------------------------
+{
+  const S = storeAll;
+  const DAY = 864e5;
+  const shopId = 'shop-fadehouse';
+  const svc = S.effectiveServices(shopId)[0];
+  let day = 40;
+  let n = 0;
+  const slot = () => {
+    for (; day < 120; day++) {
+      const s = availability(shopId, [svc.id], isoDateOf(Date.now() + day * DAY), 'dev-bf-look').slots[0];
+      if (s) { day++; return s.start; }
+    }
+    throw new Error('fixture: no slot');
+  };
+  const seat = (deviceId: string, extra: object = {}) =>
+    createHold({ shopId, serviceIds: [svc.id], staffId: null, startsAt: slot(), deviceId, guestName: 'Fee Guest', idempotencyKey: `bf-${++n}`, ...extra });
+  const SALON = { method: 'at_salon' as const, label: 'x' };
+  const paid = { sessionId: 's1', paymentIntentId: 'pi_1' };
+
+  assert.equal(platformSettings().bookingFeeOn, false, 'off until the platform owner switches it on');
+  assert.equal(platformSettings().bookingFeeCents, S.BOOKING_FEE_DEFAULT_CENTS);
+  assert.equal(S.bookingFeeFor(), 0);
+  const before = seat('dev-bf-before');
+  assert.equal(before.bookingFeeCents, 0);
+
+  for (const bad of [0, 49, 501, 150.5, NaN]) assert.throws(() => S.setBookingFee({ on: true, cents: bad }), /bad_amount/);
+  assert.equal(platformSettings().bookingFeeOn, false, 'a bad amount changes nothing at all');
+  S.setBookingFee({ cents: 200 });
+  assert.equal(S.bookingFeeFor(), 0, 'an amount alone does not switch it on');
+  S.setBookingFee({ on: true });
+  assert.equal(S.bookingFeeFor(), 200);
+  assert.equal(confirmBooking(before.bookingId, SALON).bookingFee, undefined, 'a seat held before the switch stays free');
+
+  // --- who pays
+  const a = seat('dev-bf-a');
+  assert.equal(a.bookingFeeCents, 200);
+  assert.equal(a.quote.totalCents, before.quote.totalCents, 'the salon’s price does not know the fee');
+  assert.equal(seat('dev-bf-link', { source: 'salon_link' }).bookingFeeCents, 0, 'the salon’s own link is free');
+  const entry = createShopBooking(shopId, [svc.id], null, slot(), 'Walk-in Fee', { phone: '+49 170 5550001' });
+  assert.equal(entry.bookingFee, undefined);
+  assert.equal(entry.status, 'confirmed', 'the salon’s own entries are never asked for a fee');
+  assert.equal(seat('dev-bf-own', { guestPhone: '0170 5550001' }).bookingFeeCents, 0, 'the salon’s own customer is free in the app too');
+
+  // --- never firm without it, and the amount is fixed with the seat
+  assert.throws(() => confirmBooking(a.bookingId, SALON), /booking_fee_required/);
+  S.setBookingFee({ cents: 300 });
+  assert.equal(S.recordBookingFeePaid(a.bookingId, paid), true);
+  assert.equal(S.recordBookingFeePaid(a.bookingId, paid), true, 'the same payment reported twice');
+  assert.equal(S.recordBookingFeePaid(a.bookingId, { sessionId: 's2', paymentIntentId: 'pi_2' }), false, 'a second payment is recognised');
+  const ba = confirmBooking(a.bookingId, SALON);
+  assert.deepEqual([ba.bookingFee!.cents, ba.bookingFee!.status, ba.paidCents], [200, 'paid', 0]);
+  const view = () => S.bookingsForDeviceView('dev-bf-a')[0].bookingFee;
+  assert.deepEqual(view(), { cents: 200, refunded: false });
+
+  // --- the salon's numbers do not contain it; the platform owner sees it
+  const row = () => platformOverview(isoDateOf(ba.startsAt), isoDateOf(ba.startsAt)).rows.find((r) => r.shopId === shopId)!;
+  assert.equal(row().bookingFeeCents, 200);
+  assert.equal(S.computeSalonPayout(ba).receivedCents, 0);
+
+  // --- moving is free of a new fee; cancelling keeps it
+  rescheduleBooking(shopId, ba.id, availability(shopId, [svc.id], isoDateOf(ba.startsAt), 'dev-bf-look', ba.staffId).slots.at(-1)!.start);
+  assert.equal(getBooking(ba.id)!.bookingFee!.cents, 200);
+  cancelBooking(ba.id, { preview: false, by: 'customer' });
+  assert.equal(ba.bookingFee!.status, 'paid', 'the customer cancels: not refunded');
+
+  // --- the salon cancels: back to the customer, once Stripe has sent it
+  const c = seat('dev-bf-c');
+  assert.equal(c.bookingFeeCents, 300, 'the new amount counts for new seats');
+  S.recordBookingFeePaid(c.bookingId, { sessionId: 's3', paymentIntentId: 'pi_3' });
+  const bc = confirmBooking(c.bookingId, SALON);
+  cancelBooking(bc.id, { preview: true, by: 'shop' });
+  assert.equal(bc.bookingFee!.status, 'paid', 'a preview gives nothing back');
+  setBookingStatus(shopId, bc.id, 'cancelled_by_shop');
+  assert.equal(bc.bookingFee!.status, 'refund_due');
+  assert.deepEqual(S.bookingFeeRefundsDue(), [bc.id]);
+  assert.equal(platformOverview(isoDateOf(bc.startsAt), isoDateOf(bc.startsAt)).totals.bookingFeeCents, 0);
+  S.markBookingFeeRefunded(bc.id);
+  assert.deepEqual([bc.bookingFee!.status, S.bookingFeeRefundsDue().length], ['refunded', 0]);
+
+  // --- a no-show keeps it
+  const d = seat('dev-bf-d');
+  S.recordBookingFeePaid(d.bookingId, { label: 'Visa ····4242' });
+  const bd = confirmBooking(d.bookingId, SALON);
+  bd.startsAt = Date.now() - 36e5;
+  bd.endsAt = Date.now() - 18e5;
+  setBookingStatus(shopId, bd.id, 'no_show');
+  assert.equal(bd.bookingFee!.status, 'paid');
+
+  // --- done and paid online: the salon's list and payout hold its own price only
+  const e = seat('dev-bf-e');
+  S.recordBookingFeePaid(e.bookingId, { label: 'Visa ····4242' });
+  const be = confirmBooking(e.bookingId, { method: 'card', label: 'Visa ····4242' });
+  assert.equal(be.paidCents, be.quote.totalCents);
+  setBookingStatus(shopId, be.id, 'completed');
+  assert.equal(bookingLedger(shopId, isoDateOf(be.startsAt), isoDateOf(be.startsAt)).find((r) => r.reference === be.reference)!.grossCents, be.quote.totalCents);
+
+  // --- a party is one booking: one fee, and no seat is firm without it
+  const duoShop = 'shop-chroma-mitte';
+  const duoSvc = S.effectiveServices(duoShop)[0].id;
+  let duo: ReturnType<typeof createDuoHold> | null = null;
+  for (let i = 40; i < 90 && !duo; i++) {
+    for (const s of availability(duoShop, [duoSvc], isoDateOf(Date.now() + i * DAY), 'dev-bf-look').slots) {
+      try {
+        duo = createDuoHold({ shopId: duoShop, serviceIds: [duoSvc], staffId: null, startsAt: s.start, deviceId: 'dev-bf-duo', guestName: 'Duo', idempotencyKey: `bf-duo-${++n}` }, 'Freundin');
+        break;
+      } catch {
+        // this slot has no second chair
+      }
+    }
+  }
+  assert.ok(duo, 'fixture: a slot for two');
+  const seats = Object.values(duo!).filter((x): x is storeAll.HoldResult => typeof x === 'object' && x !== null && 'bookingId' in x);
+  assert.deepEqual(seats.map((x) => x.bookingFeeCents), [300, 0]);
+  assert.throws(() => confirmBooking(seats[1].bookingId, { method: 'card', label: 'Visa ····4242' }), /booking_fee_required/, 'the second seat cannot slip through');
+
+  // --- the wording the guest agrees to names it
+  const g = { noShowCents: 1000, lateCents: 0, freeUntilHours: 24 };
+  assert.match(S.guaranteeText('de', 'X', { ...g, bookingFeeCents: 150 }), /nur die Buchungsgebühr von 1,50/);
+  assert.match(S.guaranteeText('en', 'X', g), /Nothing is charged now/);
+
+  S.setBookingFee({ on: false });
+  assert.equal(seat('dev-bf-off').bookingFeeCents, 0);
+  assert.equal(platformSettings().bookingFeeCents, 300, 'the amount is remembered');
 }
 
 console.log('OK — every batch checks out: payments, loyalty, floor, records, scheduling, money products, care & safety, discovery & ops, verticals, round 5, its review fixes, and paying at the salon');

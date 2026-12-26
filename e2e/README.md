@@ -14,13 +14,14 @@ service postgresql start
   DATABASE_URL=postgres://stylenow:stylenow@localhost:5432/stylenow npx next start -p 8312)
 
 # 3. the suites
-node e2e/money.mjs        # commission rules: six free months, own customers, the platform switch, ledger
+node e2e/money.mjs        # free for businesses by default; once switched on: 30 days' notice, six free months, own customers, ledger
+node e2e/booking-fee.mjs  # the customer's booking fee: admin switch and amount, who pays, pages, cancelling (platform-wide: run it alone on its server)
 node e2e/booking.mjs      # customer journey in the browser (book, pay at the salon / demo card, cancel) + booking API rules
 node e2e/cash.mjs         # cash functions of German salons: off by default, admin switch
 node e2e/auth.mjs         # accounts: register, session cookie, login, profile, password, GDPR export and delete
 node e2e/dashboard.mjs    # business side: Today + checklist, customer list and CSV import, access, "imported stays yours"
 node e2e/pages.mjs        # every screen on desktop/English and phone/German: errors, hydration, 5xx, sideways overflow; SEO
-node e2e/guarantee.mjs    # card guarantee, automatic emails, unsubscribe, calendar links, website button (starts its own server on 8313)
+node e2e/guarantee.mjs    # card guarantee, the 50/50 split of fees, automatic emails, unsubscribe, calendar links, website button (starts its own server on 8313)
 node e2e/run-all.mjs      # every suite in this folder, in sequence (or: node e2e/run-all.mjs auth pages)
 ```
 

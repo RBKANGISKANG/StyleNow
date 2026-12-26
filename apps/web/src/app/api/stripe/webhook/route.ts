@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type Stripe from 'stripe';
-import { releaseWaitingPayouts, settle, settleCardHold, stripe, stripeConfigured, syncPayoutAccount } from '@/lib/stripe-server';
+import { releaseWaitingPayouts, settleSession, stripe, stripeConfigured, syncPayoutAccount } from '@/lib/stripe-server';
 import { shopForPayoutAccount } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
@@ -37,8 +37,7 @@ export async function POST(req: NextRequest) {
     const full = await stripe().checkout.sessions.retrieve(lean.id, {
       expand: ['payment_intent.payment_method', 'setup_intent.payment_method'],
     });
-    if (full.mode === 'setup') await settleCardHold(full);
-    else await settle(full);
+    await settleSession(full);
   }
 
   if (event.type === 'account.updated') {

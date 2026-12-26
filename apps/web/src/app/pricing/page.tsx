@@ -13,16 +13,17 @@ import { useI18n } from '@/lib/i18n';
 import { InfoPage } from '@/components/InfoPage';
 import { money } from '@/lib/format';
 import { PRIME_PERCENT, PRIME_MIN_CENTS, GIFT_MIN_CENTS, GIFT_MAX_CENTS } from '@/core/store';
+import { useBookingFee } from '@/lib/booking-fee';
 import { LOYALTY_EARN_PER_EURO, LOYALTY_POINTS_PER_EURO_REDEEMED } from '@/core/seed';
 
 const C = {
   en: {
     title: 'How prices work',
     lead: 'Every euro on this platform can be explained. This page is the explanation — the same rules the checkout applies, in plain words.',
-    s: (lang: 'en' | 'de') => [
+    s: (lang: 'en' | 'de', fee: number) => [
       {
         heading: 'The base price includes everything',
-        body: 'The price on a service is the price: VAT included, no booking fee, nothing added at checkout. If a salon charges a travel fee for mobile visits, it is its own named line, shown before you pay.',
+        body: `The price on a service is the salon’s price, VAT included. ${fee ? `When you find the salon on StyleNow, StyleNow adds a booking fee of ${money(fee, lang)} per booking (VAT included). You see it before you book and pay it online, also when you pay for the visit at the salon. Booking through the salon’s own link costs no fee.` : 'There is no booking fee and nothing is added at checkout.'} If a salon charges a travel fee for mobile visits, it is its own named line, shown before you pay.`,
       },
       {
         heading: 'Why the same haircut can cost different amounts',
@@ -38,7 +39,7 @@ const C = {
       },
       {
         heading: 'Deposits and cancellation',
-        body: 'Deposits, free-cancellation windows and late fees are each salon’s own policy, shown before you pay and frozen into your booking — a later policy change can’t touch it. Cancel inside the free window: full refund, automatically. Cancel late or no-show: the salon may keep the stated fee, the rest is refunded. If the salon cancels on you, you always get everything back.',
+        body: 'Deposits, free-cancellation windows and late fees are each salon’s own policy, shown before you pay and frozen into your booking — a later policy change can’t touch it. Cancel inside the free window: full refund, automatically. Cancel late or no-show: the stated fee is charged, the rest is refunded. If the salon cancels on you, you always get everything back.',
       },
       {
         heading: 'Vouchers, gift cards and points',
@@ -54,10 +55,10 @@ const C = {
   de: {
     title: 'So funktionieren die Preise',
     lead: 'Jeder Euro auf dieser Plattform lässt sich erklären. Diese Seite ist die Erklärung — dieselben Regeln, die die Kasse anwendet, in klaren Worten.',
-    s: (lang: 'en' | 'de') => [
+    s: (lang: 'en' | 'de', fee: number) => [
       {
         heading: 'Der Grundpreis enthält alles',
-        body: 'Der Preis an der Leistung ist der Preis: inklusive USt., ohne Buchungsgebühr, ohne Zuschläge an der Kasse. Berechnet ein mobiler Salon eine Anfahrt, steht sie als eigene, benannte Zeile da — vor der Zahlung.',
+        body: `Der Preis an der Leistung ist der Preis des Salons, inklusive USt. ${fee ? `Findest du den Salon über StyleNow, kommt eine Buchungsgebühr von ${money(fee, lang)} pro Buchung dazu (inkl. USt.). Du siehst sie vor der Buchung und zahlst sie online, auch wenn du den Termin im Salon bezahlst. Über den eigenen Link des Salons fällt keine Gebühr an.` : 'Ohne Buchungsgebühr, ohne Zuschläge an der Kasse.'} Berechnet ein mobiler Salon eine Anfahrt, steht sie als eigene, benannte Zeile da — vor der Zahlung.`,
       },
       {
         heading: 'Warum derselbe Haarschnitt unterschiedlich kosten kann',
@@ -73,7 +74,7 @@ const C = {
       },
       {
         heading: 'Anzahlung und Stornierung',
-        body: 'Anzahlungen, kostenlose Stornofristen und Gebühren sind die Regeln des jeweiligen Salons — vor der Zahlung sichtbar und in deiner Buchung eingefroren; eine spätere Regeländerung kann sie nicht mehr ändern. Rechtzeitig storniert: volle Erstattung, automatisch. Zu spät oder nicht erschienen: der Salon darf die ausgewiesene Gebühr behalten, der Rest wird erstattet. Sagt der Salon ab, bekommst du immer alles zurück.',
+        body: 'Anzahlungen, kostenlose Stornofristen und Gebühren sind die Regeln des jeweiligen Salons — vor der Zahlung sichtbar und in deiner Buchung eingefroren; eine spätere Regeländerung kann sie nicht mehr ändern. Rechtzeitig storniert: volle Erstattung, automatisch. Zu spät storniert oder nicht erschienen: die ausgewiesene Gebühr fällt an, der Rest wird erstattet. Sagt der Salon ab, bekommst du immer alles zurück.',
       },
       {
         heading: 'Gutscheine, Geschenkkarten und Punkte',
@@ -91,12 +92,13 @@ const C = {
 export default function PricingPage() {
   const { lang } = useI18n();
   const c = C[lang];
+  const fee = useBookingFee();
   return (
     <InfoPage
       title={c.title}
       lead={c.lead}
       sections={[
-        ...c.s(lang).map((x) => ({ heading: x.heading, body: <p>{x.body}</p> })),
+        ...c.s(lang, fee).map((x) => ({ heading: x.heading, body: <p>{x.body}</p> })),
         { body: <Link href="/" className="btn btn-primary">{c.cta}</Link> },
       ]}
     />

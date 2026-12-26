@@ -42,6 +42,7 @@ export function StripeCheckout({
   onExpired,
   onHeld,
   guarantee = false,
+  atSalon = false,
 }: {
   publishableKey: string;
   /** Every seat in the basket — a pair or a party pays once, not per chair. */
@@ -53,6 +54,8 @@ export function StripeCheckout({
   onHeld?: (holdExpiresAt: number) => void;
   /** Only save a card as a guarantee (the guest has ticked the terms); nothing is charged. */
   guarantee?: boolean;
+  /** The visit is paid at the salon; only the booking fee is paid here. */
+  atSalon?: boolean;
 }) {
   const { t, lang } = useI18n();
   const [error, setError] = useState('');
@@ -79,7 +82,7 @@ export function StripeCheckout({
     const res = await fetch(guarantee ? '/api/stripe/card-hold' : '/api/stripe/session', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(guarantee ? { bookingIds, deviceId: deviceId(), consent: true, lang: lang === 'de' ? 'de' : 'en' } : { bookingIds }),
+      body: JSON.stringify(guarantee ? { bookingIds, deviceId: deviceId(), consent: true, lang: lang === 'de' ? 'de' : 'en' } : { bookingIds, atSalon, lang: lang === 'de' ? 'de' : 'en' }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

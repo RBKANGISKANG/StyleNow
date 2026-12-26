@@ -8,6 +8,7 @@ import { HoursTable, OpenBadge, useShopHours } from '@/components/ShopHours';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money, weekdayShort } from '@/lib/format';
 import { useCashOn } from '@/lib/use-cash';
+import { useBookingFee } from '@/lib/booking-fee';
 import { apiShopReviews, apiShopLogo, apiShopPhotos, apiShopServices, apiShopAnnouncement, apiShopTrust, apiDayForecast, apiStampStatus, apiPublicQueue, apiPackageOffers, apiBuyPackage, apiMembershipOffer, apiMyMembership, apiJoinMembership, apiLeaveMembership, apiAccessFacts, apiStaffPhotos, apiShopStaffMeta, apiRequestQuote, apiFollowedStaff, apiToggleFollow, apiShopBadges } from '@/lib/api';
 import { SALON_BADGES, type BadgeId } from '@/core/store';
 import { Heart } from '@/components/Heart';
@@ -68,6 +69,7 @@ export interface ShopData {
 
 export function ShopDetail({ shop }: { shop: ShopData }) {
   const { t, lang } = useI18n();
+  const bookingFee = useBookingFee(shop.id);
   const [favs, toggleFav] = useFavourites();
   const [liveReviews, setLiveReviews] = useState<LiveReview[]>([]);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -185,6 +187,7 @@ export function ShopDetail({ shop }: { shop: ShopData }) {
 
       <section className="section">
         <h2>{t('services')}</h2>
+        {bookingFee > 0 && <p className="bf-note">{t('bf_note', { fee: money(bookingFee, lang) })}</p>}
         <div className="svc-list">
           {services.map((s) => {
             const totalMin = s.durationMin + s.processingGapMin + s.finishMin;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { originFor, settle, settleCardHold, stripe, stripeConfigured } from '@/lib/stripe-server';
-import { allShops, dueOnlineCents, extendHold, getBooking, HoldExpired, type Booking } from '@/core/store';
+import { bookingFeeLine, originFor, settleSession, stripe, stripeConfigured } from '@/lib/stripe-server';
+import { allShops, cardHoldRequired, dueOnlineCents, extendHold, getBooking, HoldExpired, payAtSalonOf, type Booking } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,8 +57,15 @@ export async function POST(req: NextRequest) {
     const due = dueOnlineCents(b);
     if (due > 0) amounts[b.id] = due;
   }
-  const lineSeats = seats.filter((b) => amounts[b.id] > 0);
-  if (!lineSeats.length) return NextResponse.json({ error: 'nothing_due' }, { status: 400 });
+  // StyleNow's booking fee hangs on one seat of the basket, and none of them is firm without it.
+  if (seats.some((b) => b.duoId && !ids.includes(b.duoId) && getBooking(b.duoId)?.bookingFee?.status === 'due')) return NextResponse.json({ error: 'missing_booking' }, { status: 400 });
+  const feeCents = seats.reduce((n, b) => n + (b.bookingFee?.status === 'due' ? b.bookingFee.cents : 0), 0);
+  // The visit is paid at the salon: only the booking fee is taken here.
+  const atSalon = body.atSalon === true;
+  if (atSalon && (!feeCents || seats.some((b) => !payAtSalonOf(b.shopId) || b.quote.depositCents > 0))) return NextResponse.json({ error: 'at_salon_not_offered' }, { status: 400 });
+  if (atSalon && seats.some(cardHoldRequired)) return NextResponse.json({ error: 'card_required' }, { status: 402 });
+  const lineSeats = atSalon ? [] : seats.filter((b) => amounts[b.id] > 0);
+  if (!lineSeats.length && !feeCents) return NextResponse.json({ error: 'nothing_due' }, { status: 400 });
 
   // All online money lands on the platform's balance. The salon's share is
   // transferred only once the visit happened (see sendPayout), so a
@@ -77,7 +84,7 @@ export async function POST(req: NextRequest) {
       // any hold extension here could plausibly cover, leaving a genuine
       // charge with no seat and no automatic way back to the customer.
       payment_method_types: ['card'],
-      line_items: lineSeats.map((b) => {
+      line_items: [...lineSeats.map((b) => {
         const shop = allShops().find((s) => s.id === b.shopId);
         const partial = b.quote.depositCents > 0 && b.quote.depositCents < b.quote.totalCents;
         return {
@@ -91,12 +98,13 @@ export async function POST(req: NextRequest) {
             },
           },
         };
-      }),
+      }), ...(feeCents ? [bookingFeeLine(feeCents, body.lang === 'en' ? 'en' : 'de')] : [])],
       expires_at: expiresAtSec,
       metadata: {
         bookingIds: ids.join(','),
         bookingAmounts: JSON.stringify(amounts),
         shopId: seats[0].shopId,
+        ...(atSalon ? { kind: 'booking_fee' } : {}),
       },
       payment_intent_data: { metadata: { bookingIds: ids.join(',') }, transfer_group: ids.join(',') },
       return_url: `${origin}/api/stripe/session?id={CHECKOUT_SESSION_ID}&redirect=1`,
@@ -130,7 +138,7 @@ export async function GET(req: NextRequest) {
     const session = await stripe().checkout.sessions.retrieve(id, {
       expand: ['payment_intent.payment_method', 'setup_intent.payment_method'],
     });
-    const out = session.mode === 'setup' ? await settleCardHold(session) : await settle(session);
+    const out = await settleSession(session);
     if (redirect) {
       // Stripe sends the guest back here; hand them on to their own bookings,
       // which is where the confirmed seat now is.

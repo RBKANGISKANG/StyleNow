@@ -44,13 +44,21 @@ function texts(event: BookingEvent | 'reminder', b: Booking) {
   const policy = de
     ? `Kostenlos stornieren bis ${b.policySnapshot.freeUntilHours} Std. vorher.`
     : `Free cancellation until ${b.policySnapshot.freeUntilHours} h before.`;
+  // StyleNow's own fee is not part of the salon's price, so it gets its own line.
+  const f = b.bookingFee && b.bookingFee.status !== 'due' ? b.bookingFee : null;
+  const feePaid = f ? (de ? `\nStyleNow Buchungsgebühr (online bezahlt): ${eur(f.cents, l)}` : `\nStyleNow booking fee (paid online): ${eur(f.cents, l)}`) : '';
+  const feeAfter = !f
+    ? ''
+    : f.status === 'paid'
+      ? de ? `\nDie Buchungsgebühr von ${eur(f.cents, l)} wird nicht erstattet.` : `\nThe booking fee of ${eur(f.cents, l)} is not refunded.`
+      : de ? `\nDie Buchungsgebühr von ${eur(f.cents, l)} bekommst du zurück.` : `\nYou get the booking fee of ${eur(f.cents, l)} back.`;
   switch (event) {
     case 'confirmed':
       return {
         subject: de ? `Termin bestätigt: ${name}, ${at}` : `Booking confirmed: ${name}, ${at}`,
         text: de
-          ? `Hallo ${b.guestName},\n\ndein Termin ist bestätigt.\n\n${name}\n${at}\n${addr}\nBuchungsnummer: ${b.reference}\nGesamt: ${eur(b.quote.totalCents, l)}\n\n${policy}\n\nDeine Termine:\n${link}`
-          : `Hi ${b.guestName},\n\nyour booking is confirmed.\n\n${name}\n${at}\n${addr}\nReference: ${b.reference}\nTotal: ${eur(b.quote.totalCents, l)}\n\n${policy}\n\nYour bookings:\n${link}`,
+          ? `Hallo ${b.guestName},\n\ndein Termin ist bestätigt.\n\n${name}\n${at}\n${addr}\nBuchungsnummer: ${b.reference}\nGesamt: ${eur(b.quote.totalCents, l)}${feePaid}\n\n${policy}\n\nDeine Termine:\n${link}`
+          : `Hi ${b.guestName},\n\nyour booking is confirmed.\n\n${name}\n${at}\n${addr}\nReference: ${b.reference}\nTotal: ${eur(b.quote.totalCents, l)}${feePaid}\n\n${policy}\n\nYour bookings:\n${link}`,
         sms: de ? `StyleNow: Termin bestätigt bei ${name}, ${at}. Nr. ${b.reference}` : `StyleNow: booked at ${name}, ${at}. Ref ${b.reference}`,
       };
     case 'reminder':
@@ -75,8 +83,8 @@ function texts(event: BookingEvent | 'reminder', b: Booking) {
       return {
         subject: de ? `Termin storniert: ${name}, ${at}` : `Booking cancelled: ${name}, ${at}`,
         text: de
-          ? `Hallo ${b.guestName},\n\ndein Termin bei ${name} am ${at} wurde storniert.${refund > 0 ? `\nErstattung: ${eur(refund, l)} — sie erscheint in wenigen Tagen auf deiner Karte.` : ''}\n\nNeuen Termin buchen:\n${siteOrigin()}`
-          : `Hi ${b.guestName},\n\nyour booking at ${name} on ${at} was cancelled.${refund > 0 ? `\nRefund: ${eur(refund, l)} — it reaches your card within a few days.` : ''}\n\nBook again:\n${siteOrigin()}`,
+          ? `Hallo ${b.guestName},\n\ndein Termin bei ${name} am ${at} wurde storniert.${refund > 0 ? `\nErstattung: ${eur(refund, l)} — sie erscheint in wenigen Tagen auf deiner Karte.` : ''}${feeAfter}\n\nNeuen Termin buchen:\n${siteOrigin()}`
+          : `Hi ${b.guestName},\n\nyour booking at ${name} on ${at} was cancelled.${refund > 0 ? `\nRefund: ${eur(refund, l)} — it reaches your card within a few days.` : ''}${feeAfter}\n\nBook again:\n${siteOrigin()}`,
         sms: de ? `StyleNow: Termin bei ${name} (${at}) storniert.` : `StyleNow: your booking at ${name} (${at}) was cancelled.`,
       };
     }
@@ -96,8 +104,8 @@ function poweredBy(b: Booking): string {
   const de = lang(b) === 'de';
   const url = `${siteOrigin()}/partner?utm_source=email`;
   return de
-    ? `\n\n—\nGebucht mit StyleNow. Eigenes Studio oder eigener Salon? 6 Monate ohne Provision starten:\n${url}`
-    : `\n\n—\nBooked with StyleNow. Own a salon or studio? Start with 6 months commission-free:\n${url}`;
+    ? `\n\n—\nGebucht mit StyleNow. Eigenes Studio oder eigener Salon? Für Betriebe ist StyleNow kostenlos:\n${url}`
+    : `\n\n—\nBooked with StyleNow. Own a salon or studio? StyleNow is free for businesses:\n${url}`;
 }
 
 async function tellGuest(event: BookingEvent | 'reminder', b: Booking): Promise<boolean> {
