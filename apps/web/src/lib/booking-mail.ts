@@ -62,6 +62,15 @@ function texts(event: BookingEvent | 'reminder', b: Booking) {
         sms: de ? `Erinnerung: ${name}, ${at}. Absagen: ${link}` : `Reminder: ${name}, ${at}. Cancel: ${link}`,
       };
     case 'cancelled': {
+      if (b.status === 'no_show') {
+        return {
+          subject: de ? `Verpasster Termin: ${name}, ${at}` : `Missed appointment: ${name}, ${at}`,
+          text: de
+            ? `Hallo ${b.guestName},\n\ndu warst zu deinem Termin bei ${name} am ${at} nicht da. Falls das ein Irrtum ist, melde dich bitte direkt beim Betrieb.\n\nNeuen Termin buchen:\n${siteOrigin()}`
+            : `Hi ${b.guestName},\n\nyou did not turn up for your appointment at ${name} on ${at}. If that is a mistake, please contact the business directly.\n\nBook again:\n${siteOrigin()}`,
+          sms: de ? `StyleNow: Termin bei ${name} (${at}) verpasst.` : `StyleNow: missed appointment at ${name} (${at}).`,
+        };
+      }
       const refund = b.cancellation?.refundCents ?? 0;
       return {
         subject: de ? `Termin storniert: ${name}, ${at}` : `Booking cancelled: ${name}, ${at}`,
@@ -98,6 +107,26 @@ async function tellGuest(event: BookingEvent | 'reminder', b: Booking): Promise<
   // SMS only for the two that prevent no-shows, so the salon's SMS bill stays small.
   if (b.guestPhone && (event === 'reminder' || event === 'confirmed')) sent = (await sendSms(b.guestPhone, t.sms)) || sent;
   return sent;
+}
+
+/** Money left (or went back to) a card without the guest being there: always say so, with the reason. */
+export async function tellFee(kind: 'paid' | 'failed' | 'refunded', b: Booking, cents: number, cardLabel: string): Promise<void> {
+  if (!b.guestEmail) return;
+  const l = lang(b);
+  const de = l === 'de';
+  const name = shopById(b.shopId)?.name ?? 'StyleNow';
+  const why = b.status === 'no_show' ? (de ? 'nicht wahrgenommener Termin' : 'missed appointment') : de ? 'späte Absage' : 'late cancellation';
+  const amount = eur(cents, l);
+  const head = de ? `Hallo ${b.guestName},\n\n` : `Hi ${b.guestName},\n\n`;
+  const facts = `${name}\n${when(b, l)}\n${de ? 'Buchungsnummer' : 'Reference'}: ${b.reference}`;
+  const help = de ? `Ist das ein Irrtum? Dann melde dich bitte direkt bei ${name} – der Betrieb kann die Gebühr zurückgeben.` : `Is this a mistake? Please contact ${name} directly – they can give the fee back.`;
+  if (kind === 'paid') {
+    await sendEmail(b.guestEmail, de ? `Gebühr ${amount}: ${why}` : `Fee ${amount}: ${why}`, `${head}${de ? `wie bei der Buchung vereinbart, wurden ${amount} von deiner Karte ${cardLabel} abgebucht (${why}).` : `as agreed when you booked, ${amount} was charged to your card ${cardLabel} (${why}).`}\n\n${facts}\n\n${help}`);
+  } else if (kind === 'refunded') {
+    await sendEmail(b.guestEmail, de ? `Gebühr zurückerstattet: ${amount}` : `Fee refunded: ${amount}`, `${head}${de ? `${name} hat dir die Gebühr von ${amount} erlassen. Das Geld ist in wenigen Tagen wieder auf deiner Karte.` : `${name} has given the ${amount} fee back. It reaches your card within a few days.`}\n\n${facts}`);
+  } else {
+    await sendEmail(b.guestEmail, de ? `Offene Gebühr: ${amount}` : `Open fee: ${amount}`, `${head}${de ? `die vereinbarte Gebühr von ${amount} (${why}) konnte nicht von deiner Karte ${cardLabel} abgebucht werden. Bitte kläre das direkt mit ${name}.` : `the agreed fee of ${amount} (${why}) could not be charged to your card ${cardLabel}. Please settle this directly with ${name}.`}\n\n${facts}`);
+  }
 }
 
 async function tellShop(event: BookingEvent, b: Booking): Promise<void> {

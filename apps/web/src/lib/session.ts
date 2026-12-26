@@ -3,7 +3,7 @@
  * calling" for every API route. Server only — never imported by client code.
  *
  * The session cookie is httpOnly + SameSite=Lax + Secure (on https), and
- * holds `email.expiry.signature` — HMAC-SHA256 with STYLENOW_SESSION_SECRET
+ * holds `email.expiry.fingerprint.signature` — HMAC-SHA256 with STYLENOW_SESSION_SECRET
  * (or a random secret kept with the data). Nothing in it can be forged or
  * read by page scripts.
  */
@@ -46,8 +46,22 @@ function secret(): string {
 
 const sign = (payload: string) => createHmac('sha256', secret()).update(payload).digest('base64url');
 
-export function sessionCookieValue(email: string): string {
-  const payload = `${Buffer.from(email).toString('base64url')}.${Date.now() + SESSION_DAYS * 864e5}`;
+/** Signed links in emails (unsubscribe): proves we wrote the address, without a login. */
+export const signLink = (value: string): string => sign(`link:${value}`);
+export function linkSignatureOk(value: string, sig: string): boolean {
+  const want = Buffer.from(signLink(value));
+  const got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/**
+ * Ties a session to the password it was opened with: change or reset the
+ * password and every other signed-in device is signed out.
+ */
+const passwordFingerprint = (passHash: string) => sign(`pw:${passHash}`).slice(0, 16);
+
+export function sessionCookieValue(acc: Pick<Account, 'email' | 'passHash'>): string {
+  const payload = `${Buffer.from(acc.email).toString('base64url')}.${Date.now() + SESSION_DAYS * 864e5}.${passwordFingerprint(acc.passHash)}`;
   return `${payload}.${sign(payload)}`;
 }
 
@@ -59,12 +73,13 @@ export function cookieOptions(req: NextRequest, maxAgeSec = SESSION_DAYS * 86400
 /** The logged-in account, or null. */
 export function sessionAccount(req: NextRequest): Account | null {
   const raw = req.cookies.get(SESSION_COOKIE)?.value ?? '';
-  const [e, exp, sig] = raw.split('.');
-  if (!e || !exp || !sig) return null;
-  const want = sign(`${e}.${exp}`);
+  const [e, exp, fp, sig] = raw.split('.');
+  if (!e || !exp || !fp || !sig) return null;
+  const want = sign(`${e}.${exp}.${fp}`);
   if (want.length !== sig.length || !timingSafeEqual(Buffer.from(want), Buffer.from(sig))) return null;
   if (Number(exp) < Date.now()) return null;
-  return accountByEmail(Buffer.from(e, 'base64url').toString());
+  const acc = accountByEmail(Buffer.from(e, 'base64url').toString());
+  return acc && passwordFingerprint(acc.passHash) === fp ? acc : null;
 }
 
 /**

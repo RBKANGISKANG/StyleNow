@@ -32,9 +32,12 @@ type Tab = Exclude<PaymentMethod, 'at_salon'>;
 
 export function PayMethod({
   amountCents,
+  cardOnly = false,
   onChange,
 }: {
   amountCents: number;
+  /** a card left as a guarantee: no wallets, no SEPA, and nothing is paid */
+  cardOnly?: boolean;
   onChange: (p: PaymentChoice | null) => void;
 }) {
   const { t, lang } = useI18n();
@@ -47,11 +50,11 @@ export function PayMethod({
 
   useEffect(() => {
     const s = savedPayment();
-    if (s && s.method !== 'at_salon') {
+    if (s && (cardOnly ? s.method === 'card' : s.method !== 'at_salon')) {
       setSaved(s);
       setUseSaved(true);
     }
-  }, []);
+  }, [cardOnly]);
 
   const brand = cardBrand(card.num);
   const choice: PaymentChoice | null = useMemo(() => {
@@ -88,7 +91,7 @@ export function PayMethod({
 
   return (
     <div className="panel pm-panel">
-      <h3>💳 {t('pm_title', { amount: money(amountCents, lang) })}</h3>
+      {!cardOnly && <h3>💳 {t('pm_title', { amount: money(amountCents, lang) })}</h3>}
 
       {saved && useSaved ? (
         <div className="pm-saved">
@@ -101,7 +104,7 @@ export function PayMethod({
         </div>
       ) : (
         <>
-          <div className="pm-tabs" role="tablist">
+          {!cardOnly && <div className="pm-tabs" role="tablist">
             {(
               [
                 ['card', `💳 ${t('pm_card')}`],
@@ -122,7 +125,7 @@ export function PayMethod({
                 {label}
               </button>
             ))}
-          </div>
+          </div>}
 
           {tab === 'card' && (
             <div className="pm-body">

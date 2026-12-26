@@ -13,6 +13,18 @@
  */
 import Stripe from 'stripe';
 import {
+  beginFeeCharge,
+  bookingsWithStaleCards,
+  feeChargesPending,
+  finishFeeCharge,
+  forgetCard,
+  guaranteeFees,
+  guaranteeOf,
+  guaranteeText,
+  recordCardOnFile,
+  shopById,
+  undoFeeRefund,
+  waiveFee,
   confirmBooking,
   getBooking,
   HoldExpired,
@@ -27,6 +39,7 @@ import {
   unmarkStripeRefunded,
   type PaymentMethod,
 } from '@/core/store';
+import { tellFee } from './booking-mail';
 
 const METHODS: PaymentMethod[] = ['card', 'paypal', 'apple_pay', 'google_pay', 'sepa', 'at_salon'];
 
@@ -44,7 +57,10 @@ export function publishableKey(): string {
 export function stripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error('stripe_not_configured');
-  if (!client) client = new Stripe(key, { typescript: true });
+  // Tests point the SDK at a local stand-in; only ever with a test key, so a
+  // stray setting can never send live payments anywhere but Stripe.
+  const base = key.startsWith('sk_test_') && process.env.STRIPE_API_BASE ? new URL(process.env.STRIPE_API_BASE) : null;
+  if (!client) client = new Stripe(key, { typescript: true, ...(base ? { host: base.hostname, port: Number(base.port) || undefined, protocol: base.protocol === 'http:' ? 'http' : 'https' } : {}) });
   return client;
 }
 
@@ -271,4 +287,129 @@ export async function sendPayout(bookingId: string): Promise<void> {
 /** A salon finished Stripe onboarding: release everything that waited for it. */
 export async function releaseWaitingPayouts(shopId: string): Promise<void> {
   for (const b of waitingPayouts(shopId)) await sendPayout(b.id);
+}
+
+// ---- card on file: guarantee now, charge only a no-show or a late cancellation ----------
+
+/**
+ * A finished "setup" session: remember the card on every seat and confirm the
+ * bookings as pay-at-the-salon. Idempotent like settle(), for the same reasons.
+ */
+export async function settleCardHold(session: Stripe.Checkout.Session): Promise<{ status: string; paid: boolean; bookingIds: string[]; reference: string }> {
+  const ids = (session.metadata?.bookingIds ?? '').split(',').filter(Boolean);
+  const lang = session.metadata?.lang === 'en' ? 'en' : 'de';
+  const done = session.status === 'complete';
+  if (done) {
+    const si = typeof session.setup_intent === 'string' ? await stripe().setupIntents.retrieve(session.setup_intent, { expand: ['payment_method'] }) : session.setup_intent;
+    const pm = si && typeof si.payment_method === 'object' ? si.payment_method : null;
+    const customerId = typeof session.customer === 'string' ? session.customer : (session.customer?.id ?? '');
+    if (pm && customerId && si?.status === 'succeeded') {
+      const label = labelForCharge(pm).label;
+      let used = false;
+      for (const id of ids) {
+        const b = getBooking(id);
+        if (!b) continue;
+        try {
+          if (b.status !== 'confirmed') {
+            const shopName = shopById(b.shopId)?.name ?? 'StyleNow';
+            recordCardOnFile(id, { label, customerId, paymentMethodId: pm.id, consentText: guaranteeText(lang, shopName, guaranteeOf(id) ?? guaranteeFees(b)) });
+            confirmBooking(id, { method: 'at_salon', label: label.slice(0, 40) });
+          }
+          if (getBooking(id)?.cardOnFile?.paymentMethodId === pm.id) used = true;
+        } catch {
+          // the hold lapsed in the meantime: no booking, and the card is dropped below
+        }
+      }
+      if (!used && !ids.some((id) => getBooking(id)?.status === 'confirmed')) await deleteCard(pm.id);
+    }
+  }
+  const first = ids.map((i) => getBooking(i)).find((b) => b?.status === 'confirmed');
+  return { status: String(session.status ?? 'open'), paid: Boolean(first), bookingIds: ids, reference: first?.reference ?? '' };
+}
+
+async function deleteCard(paymentMethodId: string): Promise<void> {
+  try {
+    await stripe().paymentMethods.detach(paymentMethodId);
+  } catch {
+    // already gone, or Stripe is unreachable: our own reference is deleted either way
+  }
+}
+
+/** Forget cards that no longer guarantee anything — here and at Stripe. */
+export async function dropUnneededCard(bookingId: string): Promise<void> {
+  const pm = forgetCard(bookingId);
+  if (pm && stripeConfigured()) await deleteCard(pm);
+}
+
+/**
+ * Take the agreed fee from the card on file, if one is due. Never throws: the
+ * booking stays a no-show whatever the bank says, and the business sees
+ * "failed" and can try again.
+ */
+export async function chargeFee(bookingId: string): Promise<void> {
+  const r = beginFeeCharge(bookingId);
+  if (r) await runFeeCharge(bookingId, r.cents, r.attempt, r.card);
+  await dropUnneededCard(bookingId);
+}
+
+async function runFeeCharge(bookingId: string, cents: number, attempt: number, card: { label: string; customerId?: string; paymentMethodId?: string }): Promise<void> {
+  const b = getBooking(bookingId);
+  if (!b) return;
+  if (!stripeConfigured() && !card.paymentMethodId) {
+    finishFeeCharge(bookingId, { ok: true }); // the demo checkout: no processor, no money
+  } else if (!stripeConfigured() || !card.paymentMethodId || !card.customerId) {
+    finishFeeCharge(bookingId, { ok: false, error: 'no_card' });
+  } else {
+    try {
+      const pi = await stripe().paymentIntents.create(
+        {
+          amount: cents,
+          currency: 'eur',
+          customer: card.customerId,
+          payment_method: card.paymentMethodId,
+          payment_method_types: ['card'],
+          off_session: true,
+          confirm: true,
+          description: `${b.status === 'no_show' ? 'No-show fee' : 'Late cancellation fee'} · ${b.reference}`,
+          metadata: { bookingId, kind: 'guarantee_fee' },
+        },
+        { idempotencyKey: `fee-${bookingId}-${attempt}` },
+      );
+      finishFeeCharge(bookingId, pi.status === 'succeeded' ? { ok: true, paymentIntentId: pi.id } : { ok: false, error: pi.status });
+    } catch (e) {
+      const err = e as { type?: string; code?: string; decline_code?: string; message?: string };
+      // No answer is not a "no": leave it pending; the sweep asks again with the
+      // same idempotency key, so a charge that did go through is found, not doubled.
+      if (err.type === 'StripeConnectionError' || err.type === 'StripeAPIError') return;
+      finishFeeCharge(bookingId, { ok: false, error: err.decline_code ?? err.code ?? err.message ?? 'failed' });
+    }
+  }
+  const f = getBooking(bookingId)?.feeCharge;
+  if (f?.status === 'paid' || f?.status === 'failed') await tellFee(f.status, b, cents, card.label);
+}
+
+/** The business gives the fee back (or drops one that was never collected). */
+export async function giveFeeBack(shopId: string, bookingId: string): Promise<void> {
+  const label = getBooking(bookingId)?.cardOnFile?.label ?? '';
+  const { refundCents, paymentIntentId } = waiveFee(shopId, bookingId);
+  if (refundCents > 0 && paymentIntentId) {
+    try {
+      await stripe().refunds.create({ payment_intent: paymentIntentId, metadata: { bookingId, kind: 'guarantee_fee' } }, { idempotencyKey: `fee-refund-${bookingId}` });
+    } catch (e) {
+      undoFeeRefund(bookingId);
+      throw e;
+    }
+  }
+  const b = getBooking(bookingId);
+  if (b && refundCents > 0) await tellFee('refunded', b, refundCents, label);
+  await dropUnneededCard(bookingId);
+}
+
+/** Every few minutes: finish charges that got no answer, and delete cards nobody needs any more. */
+export async function sweepCards(): Promise<void> {
+  for (const p of feeChargesPending(10 * 60e3)) {
+    await runFeeCharge(p.bookingId, p.cents, p.attempt, p.card);
+    await dropUnneededCard(p.bookingId);
+  }
+  for (const b of bookingsWithStaleCards()) await dropUnneededCard(b.id);
 }

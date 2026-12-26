@@ -8,5 +8,7 @@ export async function register() {
     startBookingMail();
     const { startPushEvents } = await import('./lib/push-events');
     startPushEvents();
+    const { startFollowUps } = await import('./lib/follow-ups');
+    startFollowUps();
   }
 }

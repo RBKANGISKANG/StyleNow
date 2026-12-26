@@ -71,7 +71,7 @@ export function Footer() {
         </nav>
       </div>
       <div className="footer-base">
-        <span>© {new Date().getFullYear()} StyleNow · Berlin</span>
+        <span suppressHydrationWarning>© {new Date().getFullYear()} StyleNow · Berlin</span>
         <span>{t('ft_demo')}</span>
       </div>
     </footer>

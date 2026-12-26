@@ -34,7 +34,7 @@ export function pushBookingEvent(event: BookingEvent | 'reminder', b: Booking): 
       case 'confirmed':
         return { title: d ? `Termin bestätigt ✅` : 'Booking confirmed ✅', body: `${shop} · ${at}`, url: '/bookings', tag };
       case 'cancelled':
-        return { title: d ? 'Termin storniert' : 'Booking cancelled', body: `${shop} · ${at}`, url: '/bookings', tag };
+        return { title: b.status === 'no_show' ? (d ? 'Termin verpasst' : 'Missed appointment') : d ? 'Termin storniert' : 'Booking cancelled', body: `${shop} · ${at}`, url: '/bookings', tag };
       case 'moved':
         return { title: d ? 'Termin verschoben' : 'Booking moved', body: `${shop} · ${at}`, url: '/bookings', tag };
       default:

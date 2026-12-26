@@ -638,7 +638,8 @@ function UtilizationPanel({ shopId }: { shopId: string }) {
             </tbody>
           </table>
         </div>
-        <table className="dash-table" style={{ marginTop: 12 }}>
+        <div style={{ overflowX: 'auto', marginTop: 12 }}>
+        <table className="dash-table">
           <thead>
             <tr><th>{t('services')}</th><th>#</th><th>{t('cm_revenue')}</th><th>{t('ut_per_hour')}</th></tr>
           </thead>
@@ -653,6 +654,7 @@ function UtilizationPanel({ shopId }: { shopId: string }) {
             ))}
           </tbody>
         </table>
+        </div>
         {/* Two honest sentences instead of a dashboard nobody reads. */}
         {top && top.count >= 8 && (
           <p style={{ fontSize: '0.8rem', marginTop: 10 }}>💡 {t('ut_hint_top', { name: top.name[lang] })}</p>

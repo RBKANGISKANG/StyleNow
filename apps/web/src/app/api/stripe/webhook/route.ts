@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type Stripe from 'stripe';
-import { releaseWaitingPayouts, settle, stripe, stripeConfigured, syncPayoutAccount } from '@/lib/stripe-server';
+import { releaseWaitingPayouts, settle, settleCardHold, stripe, stripeConfigured, syncPayoutAccount } from '@/lib/stripe-server';
 import { shopForPayoutAccount } from '@/core/store';
 
 export const dynamic = 'force-dynamic';
@@ -35,9 +35,10 @@ export async function POST(req: NextRequest) {
     // The event payload is not expanded, so re-read the session to learn which
     // payment method was actually used before stamping it on the booking.
     const full = await stripe().checkout.sessions.retrieve(lean.id, {
-      expand: ['payment_intent.payment_method'],
+      expand: ['payment_intent.payment_method', 'setup_intent.payment_method'],
     });
-    await settle(full);
+    if (full.mode === 'setup') await settleCardHold(full);
+    else await settle(full);
   }
 
   if (event.type === 'account.updated') {

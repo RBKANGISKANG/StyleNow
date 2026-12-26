@@ -44,7 +44,7 @@ import type { WalkInEntry, LogEntry, ChecklistTemplate, ChecklistTick, GapWindow
 import { deviceId } from '@/lib/device';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { ShopCalendar, CALENDAR_SPANS, spanKey } from '@/components/ShopCalendar';
-import { AppointmentDialog, type DialogBooking } from '@/components/AppointmentDialog';
+import { AppointmentDialog, noShowQuestion, type DialogBooking } from '@/components/AppointmentDialog';
 import { Modal } from '@/components/Modal';
 import { Briefing } from '@/components/Briefing';
 import { SetupChecklist } from '@/components/SetupChecklist';
@@ -143,7 +143,12 @@ function TodayTab({ shopId }: { shopId: string }) {
   }, [span, data]);
 
   const setStatus = async (bookingId: string, status: 'completed' | 'no_show') => {
-    await apiSetStatus(shopId, bookingId, status);
+    try {
+      await apiSetStatus(shopId, bookingId, status);
+    } catch (e) {
+      setToast('⚠️ ' + t((e as Error).message === 'too_early' ? 'gk_too_early' : 'gk_action_failed'));
+      return;
+    }
     setToast(status === 'completed' ? '✅ ' + t('st_completed') : '🚫 ' + t('st_no_show'));
     void load();
   };
@@ -493,6 +498,11 @@ function TodayTab({ shopId }: { shopId: string }) {
                       <td style={{ fontWeight: 700 }}>{money(b.totalCents, lang)}</td>
                       <td>
                         <span className={`st-badge st-${b.status}`}>{t(`st_${b.status}` as MsgKey)}</span>
+                        {b.feeCharge && (
+                          <button className="btn btn-ghost sm" style={{ display: 'block', marginTop: 4, whiteSpace: 'normal', textAlign: 'left' }} onClick={() => setOpenAppt(b)}>
+                            💳 {t(`gk_shop_${b.feeCharge.status}` as MsgKey, { fee: money(b.feeCharge.cents, lang) })}
+                          </button>
+                        )}
                       </td>
                       <td>
                         {['confirmed', 'pending_payment'].includes(b.status) && (
@@ -506,7 +516,7 @@ function TodayTab({ shopId }: { shopId: string }) {
                               ⇄ {t('dash_move')}
                             </button>
                             {b.status === 'confirmed' && (
-                              <button className="btn btn-ghost sm" onClick={() => void setStatus(b.id, 'no_show')}>
+                              <button className="btn btn-ghost sm" onClick={() => (b.cardLabel ? ask(noShowQuestion(t, lang, b, () => setStatus(b.id, 'no_show'))) : void setStatus(b.id, 'no_show'))}>
                                 {t('mark_no_show')}
                               </button>
                             )}

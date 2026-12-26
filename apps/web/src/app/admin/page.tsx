@@ -531,9 +531,12 @@ function ShopDetail({ row, busy, onPause }: { row: PlatformRow; busy: boolean; o
         <div className="stat-tile"><div className="lbl">{t('adm_s_online')}</div><div className="val">{money(row.onlineCompletedCents, lang)}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_commission_owed', { pct: PLATFORM_COMMISSION_PCT })}</div><div className="val">{money(row.commissionCents, lang)}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_noshow')}</div><div className="val">{row.noShowPct === null ? '—' : `${row.noShowPct} %`}</div></div>
+        <div className="stat-tile" title={t('adm_s_cancelled_hint')}><div className="lbl">{t('adm_s_cancelled')}</div><div className="val">{row.cancelledByShop ?? 0}</div></div>
+        <div className="stat-tile" title={t('adm_s_open_hint')}><div className="lbl">{t('adm_s_open')}</div><div className="val">{row.openPast ?? 0}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_imported')}</div><div className="val">{row.importedCustomers ?? 0}</div></div>
         <div className="stat-tile"><div className="lbl">{t('adm_s_rating')}</div><div className="val">{row.ratingAvg.toFixed(1)}</div></div>
       </div>
+      {(row.cancelledByShop > 0 || row.openPast > 0) && <p className="adm-muted adm-note">{t('adm_s_watch')}</p>}
       {row.paused && <p className="adm-muted adm-note">{t('adm_paused_note')}</p>}
       <div className="adm-actions">
         {row.slug && (

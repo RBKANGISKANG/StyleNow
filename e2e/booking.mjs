@@ -2,7 +2,7 @@
 // then the rules the booking API must hold whatever the client sends.
 //
 // E2E_SLOW=1 also waits for a real hold to run out (8 minutes) and checks it can no longer be confirmed.
-import { SHOP, SHOP2, BASE, book, browser, call, check, finish, inDays, pageAs, stamp } from './lib.mjs';
+import { BASE, OWNER, SHOP, SHOP2, book, browser, call, check, finish, inDays, own, pageAs, stamp } from './lib.mjs';
 
 const erika = `dev-e2e-erika-${stamp}`, fritz = `dev-e2e-fritz-${stamp}`, gabi = `dev-e2e-gabi-${stamp}`, hans = `dev-e2e-hans-${stamp}`;
 const mine = async (device) => (await call(device, `/api/me/bookings?deviceId=${device}`)).j.bookings ?? [];
@@ -92,6 +92,32 @@ const pastText = await page.locator('.bk-card', { hasText: 'Fadehouse Barbers' }
 check('…and is listed as cancelled', pastText.includes('Cancelled') && pastText.includes('Classic Cut'), pastText.slice(0, 160));
 const afterCancel = (await mine(erika)).find((x) => x.reference === reference);
 check('server: cancelled by the customer, no fee', afterCancel?.status === 'cancelled_by_customer' && afterCancel.cancellation?.feeCents === 0, JSON.stringify(afterCancel && { status: afterCancel.status, c: afterCancel.cancellation }));
+
+// ---------------------------------------------------------------- 3b. a business that wants a card as a guarantee (demo checkout)
+await own(OWNER, SHOP.id);
+await call(OWNER, `/api/shop/${SHOP.id}/policies`, 'PUT', { cardHold: true });
+try {
+  await pickServiceAndTime(page, SHOP.slug, 'Classic Cut', dayIndex);
+  await page.getByPlaceholder('Your name').fill(`Erika E2E ${stamp}`);
+  await page.getByRole('button', { name: /Continue/ }).click();
+  await page.getByRole('button', { name: /Pay at the salon/ }).click();
+  const bookBtn = page.getByRole('button', { name: /Book, pay at the salon/ });
+  const terms = page.locator('label', { hasText: 'I agree that StyleNow may charge this card' }).locator('input');
+  await terms.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+  check('card guarantee: the terms are shown, not ticked, and booking waits for them', !(await terms.isChecked().catch(() => true)) && (await bookBtn.isDisabled().catch(() => false)));
+  await page.getByPlaceholder('Card number').fill('4242424242424242').catch(() => {});
+  await page.getByPlaceholder('MM/YY').fill('12/30').catch(() => {});
+  await page.getByPlaceholder('CVC').fill('123').catch(() => {});
+  check('…a card alone is not consent', await bookBtn.isDisabled().catch(() => false));
+  await terms.check().catch(() => {});
+  await bookBtn.click();
+  await page.locator('.confirm-card').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+  const ref3 = await page.locator('.confirm-card .ref').innerText().catch(() => '');
+  const held3 = (await mine(erika)).find((x) => x.reference === ref3);
+  check('…then it is booked: card kept, nothing paid', held3?.status === 'confirmed' && held3.paidCents === 0 && /4242/.test(held3.cardLabel ?? ''), JSON.stringify(held3 && { s: held3.status, p: held3.paidCents, c: held3.cardLabel }));
+} finally {
+  await call(OWNER, `/api/shop/${SHOP.id}/policies`, 'PUT', { cardHold: false });
+}
 
 // ---------------------------------------------------------------- 4. a business that takes a deposit: demo card
 const time2 = await pickServiceAndTime(page, SHOP2.slug, 'Blow', dayIndex);

@@ -3063,8 +3063,9 @@ if (walkInShop()) {
 
   // 4. A standing appointment keeps the terms of the booking it repeats, even with the rule switched off.
   setOwnCustomersFree(false);
-  const parent = book('dev-fix-series', { source: 'salon_link' });
-  const series = bookSeries('dev-fix-series', parent.id, 4, 2);
+  let series = { booked: [] as Booking[] };
+  // which weekday is free depends on today's date, so try a few starting points
+  for (let i = 0; i < 6 && !series.booked.length; i++) series = bookSeries('dev-fix-series', book('dev-fix-series', { source: 'salon_link' }).id, 4, 2);
   assert.ok(series.booked.length > 0, 'fixture: at least one repeat fits');
   assert.ok(series.booked.every((x) => x.source === 'salon_link' && x.commissionPct === 0), 'repeats of an own-link booking stay free');
   setOwnCustomersFree(true);
@@ -3082,6 +3083,163 @@ if (walkInShop()) {
   // 9. A plan that shrinks never has more paying businesses than live ones.
   const shrink = valuationModel({ businesses: [1000, 400, 400], bookingsPerBusiness: 20, avgPriceCents: 4500, commissionPct: 12, extrasPct: 10, costsPerYearCents: [0, 0, 0], multiple: 5 });
   assert.ok(shrink.years.every((y) => y.paying <= y.businessesEnd), JSON.stringify(shrink.years.map((y) => [y.paying, y.businessesEnd])));
+}
+
+// ---- card on file, re-entered bookings, follow-up emails, calendar feeds ----
+{
+  const S = storeAll;
+  const shop = allShops().find((x) => x.id === 'shop-fadehouse')!;
+  const svc = effectiveServices(shop.id)[0];
+  const HOUR = 36e5, DAY = 864e5;
+  let day = 3;
+  const slotOn = (device: string) => {
+    for (; day <= 90; day++) {
+      const sl = availability(shop.id, [svc.id], addDays(todayIso(), day), device).slots[0];
+      if (sl) { day++; return sl.start; }
+    }
+    throw new Error('no slot');
+  };
+  const hold = (device: string, extra: Record<string, unknown> = {}) =>
+    createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: slotOn(device), deviceId: device, guestName: 'Card', idempotencyKey: `cof-${device}-${day}`, ...extra }).bookingId;
+  const SALON = { method: 'at_salon', label: 'At the salon' } as const;
+  const CARD = { label: 'Visa ····4242', consentText: 'I agree', customerId: 'cus_1', paymentMethodId: 'pm_1' };
+
+  // --- the gate
+  assert.equal(S.cardHoldOf(shop.id), false, 'off until the business wants it');
+  confirmBooking(hold('dev-cof-off'), SALON);
+  S.setCardHold(shop.id, true);
+  const a = hold('dev-cof-a');
+  assert.throws(() => confirmBooking(a, SALON), /card_required/, 'no card, no pay-at-salon booking');
+  assert.throws(() => S.recordCardOnFile(a, { ...CARD, consentText: ' ' }), /consent_required/, 'a card without agreed wording is worthless');
+  S.recordCardOnFile(a, CARD);
+  const ba = confirmBooking(a, SALON);
+  assert.equal(ba.status, 'confirmed');
+  assert.equal(ba.paidCents, 0, 'nothing is charged when booking');
+  assert.equal(confirmBooking(hold('dev-cof-online'), { method: 'card', label: 'x' }).status, 'confirmed', 'paying online needs no guarantee');
+  assert.equal(S.createShopBooking(shop.id, [svc.id], null, slotOn(`shop:${shop.id}`), 'Walk in').status, 'confirmed', 'neither does a booking the business enters');
+  const view = S.bookingsForDeviceView('dev-cof-a').find((x) => x.id === a)!;
+  assert.equal(view.cardLabel, 'Visa ····4242');
+  assert.ok(!JSON.stringify(view).includes('pm_1') && !JSON.stringify(view).includes('cus_1'), 'processor references never leave the server');
+
+  // --- no-show: only once the visit was due, charged once, exactly the agreed fee
+  assert.throws(() => setBookingStatus(shop.id, a, 'no_show'), /too_early/, 'no no-show before the appointment');
+  ba.startsAt = Date.now() - HOUR; // fixture surgery: the visit was due an hour ago
+  ba.endsAt = Date.now() - HOUR / 2;
+  assert.equal(S.beginFeeCharge(a), null, 'nothing to charge while the booking stands');
+  setBookingStatus(shop.id, a, 'no_show');
+  const fee = Math.round((ba.quote.totalCents * ba.policySnapshot.noShowFeePercent) / 100);
+  assert.equal(S.feeDueOnCard(ba), fee);
+  assert.ok(!S.cardNoLongerNeeded(ba), 'the card is kept until the fee is settled');
+  const c1 = S.beginFeeCharge(a)!;
+  assert.equal(c1.cents, fee);
+  assert.equal(S.beginFeeCharge(a), null, 'a second click charges nothing');
+  assert.throws(() => S.waiveFee(shop.id, a), /in_progress/);
+  S.finishFeeCharge(a, { ok: false, error: 'card_declined' });
+  assert.equal(S.beginFeeCharge(a)!.attempt, 2, 'a declined card can be tried again');
+  S.finishFeeCharge(a, { ok: true, paymentIntentId: 'pi_9' });
+  assert.equal(ba.feeCharge!.status, 'paid');
+  assert.equal(S.beginFeeCharge(a), null, 'paid is paid');
+  assert.throws(() => S.waiveFee('shop-chroma-mitte', a), /not_found/, 'another business cannot touch it');
+  assert.deepEqual(S.waiveFee(shop.id, a), { refundCents: fee, paymentIntentId: 'pi_9' }, 'marked by mistake: the money goes back');
+  assert.equal(S.waiveFee(shop.id, a).refundCents, 0, 'and only once');
+  S.undoFeeRefund(a);
+  assert.equal(ba.feeCharge!.status, 'paid', 'a refund that failed is not a refund');
+  assert.equal(S.forgetCard(a), 'pm_1', 'settled: the card is dropped and can be deleted at the processor');
+  assert.equal(ba.cardOnFile, undefined);
+
+  // --- free cancellation costs nothing; a late one costs the late fee; the business cancelling never does
+  const early = hold('dev-cof-early'); S.recordCardOnFile(early, CARD); const bEarly = confirmBooking(early, SALON);
+  bEarly.startsAt = Date.now() + 10 * DAY;
+  cancelBooking(early, { preview: false, by: 'customer' });
+  assert.equal(S.beginFeeCharge(early), null, 'cancelled in time: free');
+  assert.ok(S.cardNoLongerNeeded(bEarly));
+  const late = hold('dev-cof-late'); S.recordCardOnFile(late, CARD); const bLate = confirmBooking(late, SALON);
+  bLate.startsAt = Date.now() + HOUR;
+  cancelBooking(late, { preview: false, by: 'customer' });
+  assert.equal(S.beginFeeCharge(late)?.cents ?? 0, S.guaranteeFees(bLate).lateCents, 'too late: the late fee from the booking\'s own policy');
+  const byShop = hold('dev-cof-shop'); S.recordCardOnFile(byShop, CARD); const bShop = confirmBooking(byShop, SALON);
+  bShop.startsAt = Date.now() + HOUR;
+  setBookingStatus(shop.id, byShop, 'cancelled_by_shop');
+  assert.equal(S.beginFeeCharge(byShop), null, 'the business called it off: never the guest\'s money');
+  assert.equal(S.forgetCard(byShop), null, 'another open booking still relies on this card, so it is not deleted at the processor');
+  S.eraseMyData('dev-cof-late');
+  assert.ok(bLate.cardOnFile, 'erasing data does not wipe a fee that is still being collected');
+  S.setCardHold(shop.id, false);
+
+  // --- loophole: cancel a StyleNow booking and enter it again
+  const st = (device: string, extra: Record<string, unknown> = {}) => confirmBooking(hold(device, extra), { method: 'card', label: 'x' });
+  const visit = (name: string, contact: Record<string, string> = {}) => S.createShopBooking(shop.id, [svc.id], null, slotOn(`shop:${shop.id}`), name, contact);
+  const o1 = st('dev-rep-1', { guestName: 'Rita Neu', guestPhone: '0151 9100 911' });
+  assert.equal(o1.commissionPct, 12);
+  setBookingStatus(shop.id, o1.id, 'cancelled_by_shop');
+  const r1 = visit('R.', { phone: '+49 151 9100911' });
+  assert.equal(r1.commissionPct, 12, 'same phone: the walk-in keeps the commission');
+  assert.equal(r1.replaces, o1.id);
+  assert.ok(S.platformShareCents(r1) > 0 && !S.isOwnBooking(r1));
+  assert.equal(visit('R.', { phone: '0151 9100911' }).commissionPct, 0, 'one cancelled booking is replaced once; the next visit is an ordinary walk-in');
+  const o2 = st('dev-rep-2', { guestName: 'Sven Beispiel' });
+  setBookingStatus(shop.id, o2.id, 'cancelled_by_shop');
+  assert.equal(visit('Tom Anders').commissionPct, 0, 'somebody else is a normal walk-in');
+  assert.equal(visit('sven  beispiel').commissionPct, 12, 'no number typed: the same name for the same service');
+  const o3 = st('dev-rep-3');
+  cancelBooking(o3.id, { preview: false, by: 'customer' });
+  assert.equal(st('dev-rep-3', { source: 'salon_link' }).commissionPct, 12, 'sending the guest through the own link instead changes nothing');
+  const o4 = st('dev-rep-4', { guestPhone: '0151 9400 944' });
+  setBookingStatus(shop.id, o4.id, 'cancelled_by_shop');
+  o4.cancelledAt = Date.now() - 20 * DAY; // fixture surgery
+  assert.equal(visit('V', { phone: '0151 9400944' }).commissionPct, 0, 'weeks later it is a new visit');
+  const own = st('dev-rep-5', { source: 'salon_link', guestPhone: '0151 9500 955' });
+  setBookingStatus(shop.id, own.id, 'cancelled_by_shop');
+  assert.equal(visit('W', { phone: '0151 9500955' }).commissionPct, 0, 'an own customer re-entered stays free');
+
+  // --- follow-ups: only with consent, only once, and never after opting out
+  const done = (device: string, extra: Record<string, unknown>) => {
+    const b = st(device, extra);
+    setBookingStatus(shop.id, b.id, 'completed');
+    b.completedAt = Date.now() - 5 * HOUR; // fixture surgery
+    return b;
+  };
+  const ids = (list: Booking[]) => list.map((x) => x.id);
+  const yes = done('dev-fu-yes', { guestEmail: 'yes@fu.test', marketingOk: true });
+  const no = done('dev-fu-no', { guestEmail: 'no@fu.test' });
+  assert.ok(ids(S.reviewRequestsDue()).includes(yes.id));
+  assert.ok(!ids(S.reviewRequestsDue()).includes(no.id), 'no consent, no email');
+  S.setAutoMessages(shop.id, { review: false });
+  assert.ok(!ids(S.reviewRequestsDue()).includes(yes.id), 'switched off by the business');
+  S.setAutoMessages(shop.id, { review: true });
+  S.markFollowUpSent(yes.id, 'review');
+  const again = done('dev-fu-yes', { guestEmail: 'YES@fu.test', marketingOk: true });
+  assert.ok(!ids(S.reviewRequestsDue()).some((x) => x === yes.id || x === again.id), 'not asked again within 90 days');
+  assert.deepEqual(S.winbacksDue(Date.now() + 70 * DAY), [], '"we miss you" is off by default');
+  assert.equal(S.setAutoMessages(shop.id, { winback: true, winbackWeeks: 1 }).winbackWeeks, 4, 'at least four weeks');
+  S.setAutoMessages(shop.id, { winbackWeeks: 8 });
+  assert.ok(!ids(S.winbacksDue(Date.now() + 40 * DAY)).includes(again.id), 'not before the limit');
+  const at70 = Date.now() + 70 * DAY;
+  assert.ok(ids(S.winbacksDue(at70)).includes(again.id));
+  assert.ok(!ids(S.winbacksDue(at70)).includes(no.id));
+  const next = st('dev-fu-yes', { guestEmail: 'yes@fu.test' });
+  assert.ok(!ids(S.winbacksDue(at70)).includes(again.id), 'somebody with an appointment is not missed');
+  cancelBooking(next.id, { preview: false, by: 'customer' });
+  S.markFollowUpSent(again.id, 'winback');
+  assert.ok(!ids(S.winbacksDue(at70)).includes(again.id), 'written to once per absence');
+  delete again.winbackAt;
+  S.optOutOfMail(shop.id, ' Yes@FU.test ');
+  assert.ok(!ids(S.winbacksDue(at70)).includes(again.id), 'unsubscribed means unsubscribed');
+
+  // --- calendar feeds
+  const T1 = 'a'.repeat(40), T2 = 'b'.repeat(40);
+  const [m1] = effectiveStaff(shop.id);
+  assert.equal(S.calendarFeedEvents(T1), null);
+  assert.throws(() => S.setCalendarFeed(shop.id, null, 'short'), /weak_token/);
+  assert.throws(() => S.setCalendarFeed(shop.id, 'nobody', T1), /staff_not_found/);
+  S.setCalendarFeed(shop.id, null, T1);
+  S.setCalendarFeed(shop.id, m1.id, T2);
+  const whole = S.calendarFeedEvents(T1)!, mine = S.calendarFeedEvents(T2)!;
+  assert.ok(whole.events.length > 0 && whole.events.every((e) => ['confirmed', 'completed'].includes(getBooking(e.id)!.status)), 'cancelled visits disappear');
+  assert.ok(mine.events.every((e) => getBooking(e.id)!.staffId === m1.id), 'a personal feed shows only that person');
+  S.setCalendarFeed(shop.id, null, 'c'.repeat(40));
+  assert.equal(S.calendarFeedEvents(T1), null, 'a new address switches the old one off');
+  assert.ok(!('calendarFeeds' in S.exportShopConfig(shop.id)), 'secret addresses are never synced');
 }
 
 console.log('OK — every batch checks out: payments, loyalty, floor, records, scheduling, money products, care & safety, discovery & ops, verticals, round 5, its review fixes, and paying at the salon');

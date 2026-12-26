@@ -59,7 +59,7 @@ export async function GET(req: NextRequest) {
     }
     acc = updateAccount(email, { emailVerified: true });
     const res = NextResponse.redirect(`${origin}${saved.back ?? '/account'}`, 302);
-    res.cookies.set(SESSION_COOKIE, sessionCookieValue(acc.email), cookieOptions(req));
+    res.cookies.set(SESSION_COOKIE, sessionCookieValue(acc), cookieOptions(req));
     res.cookies.set(OAUTH_COOKIE, '', cookieOptions(req, 0));
     return res;
   } catch {

@@ -1,7 +1,7 @@
 import { requireShopAccess } from '@/app/api/_lib/guards';
 import { NextRequest, NextResponse } from 'next/server';
 import { setBookingStatus } from '@/core/store';
-import { refundThroughStripe, sendPayout } from '@/lib/stripe-server';
+import { chargeFee, refundThroughStripe, sendPayout } from '@/lib/stripe-server';
 import { errStatus } from '@/app/api/_lib/guards';
 
 export const dynamic = 'force-dynamic';
@@ -24,11 +24,14 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const sent = b.status === 'completed' ? 0 : await refundThroughStripe(params.bid);
     // The visit happened: now the salon is paid. A no-show fee stays with the platform.
     if (b.status === 'completed') await sendPayout(params.bid);
+    // A no-show with a card on file: take the agreed fee. In every other case the card is deleted.
+    await chargeFee(params.bid);
     return NextResponse.json({
       id: b.id,
       status: b.status,
       cancellation: b.cancellation ?? null,
       stripeRefundedCents: sent,
+      feeCharge: b.feeCharge ? { status: b.feeCharge.status, cents: b.feeCharge.cents } : null,
     });
   } catch (e) {
     const msg = (e as Error).message;

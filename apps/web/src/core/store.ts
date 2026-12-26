@@ -119,6 +119,18 @@ export interface Booking {
   commissionPct?: number;
   /** stamped when the booking was confirmed — tells a real booking from an abandoned checkout */
   confirmedAt?: number;
+  cancelledAt?: number;
+  /** this booking re-enters a cancelled StyleNow booking (its id) and keeps that booking's commission */
+  replaces?: string;
+  replacedBy?: string;
+  /** the card that guarantees a pay-at-salon visit; forgotten once it is no longer needed */
+  cardOnFile?: CardOnFile;
+  /** a no-show or late-cancellation fee taken from that card */
+  feeCharge?: FeeCharge;
+  /** the guest ticked "review request and reminders by email" for this business */
+  marketingOk?: boolean;
+  reviewAskedAt?: number;
+  winbackAt?: number;
   /** Set once at completion: what StyleNow earns on this visit and how it is collected. */
   commission?: { shareCents: number; fromOnlineCents: number; owedCents: number };
   /** money actually returned to the customer after a cancellation */
@@ -544,6 +556,10 @@ interface State {
   quietDiscounts: Map<string, number>; // shopId → percent off in the two emptiest day-parts
   bundleDiscounts: Map<string, number>; // shopId → percent off when 2+ services book together
   payAtSalon: Map<string, boolean>; // shopId → may a guest settle at the counter instead of online
+  cardHold: Map<string, boolean>; // shopId → pay-at-salon bookings need a card on file against no-shows
+  autoMessages: Map<string, AutoMessages>; // shopId → which follow-up emails go out by themselves
+  mailOptOut: Set<string>; // `${shopId}:${email}` — never write to them again for this business
+  calendarFeeds: Map<string, CalendarFeed>; // secret token → whose appointments it shows
   consentTexts: Map<string, string>; // shopId → what a flagged treatment must have signed
   arrivalNotes: Map<string, string>; // shopId → floor, door code, how to find us (confirmed guests only)
   retailItems: Map<string, RetailItem[]>; // shopId → the shelf, priced for the till
@@ -651,6 +667,10 @@ const state: State =
     quietDiscounts: new Map(),
     bundleDiscounts: new Map(),
     payAtSalon: new Map(),
+    cardHold: new Map(),
+    autoMessages: new Map(),
+    mailOptOut: new Set(),
+    calendarFeeds: new Map(),
     consentTexts: new Map(),
     arrivalNotes: new Map(),
     retailItems: new Map(),
@@ -780,6 +800,10 @@ function persist(): boolean {
         quietDiscounts: [...state.quietDiscounts.entries()],
         bundleDiscounts: [...state.bundleDiscounts.entries()],
         payAtSalon: [...state.payAtSalon.entries()],
+        cardHold: [...state.cardHold.entries()],
+        autoMessages: [...state.autoMessages.entries()],
+        mailOptOut: [...state.mailOptOut],
+        calendarFeeds: [...state.calendarFeeds.entries()],
         consentTexts: [...state.consentTexts.entries()],
         arrivalNotes: [...state.arrivalNotes.entries()],
         retailItems: [...state.retailItems.entries()],
@@ -868,6 +892,10 @@ function restoreSnapshot(raw: string | null): void {
         quietDiscounts?: Array<[string, number]>;
         bundleDiscounts?: Array<[string, number]>;
         payAtSalon?: Array<[string, boolean]>;
+        cardHold?: Array<[string, boolean]>;
+        autoMessages?: Array<[string, AutoMessages]>;
+        mailOptOut?: string[];
+        calendarFeeds?: Array<[string, CalendarFeed]>;
         consentTexts?: Array<[string, string]>;
         arrivalNotes?: Array<[string, string]>;
         retailItems?: Array<[string, RetailItem[]]>;
@@ -944,6 +972,10 @@ function restoreSnapshot(raw: string | null): void {
       state.quietDiscounts = new Map(d.quietDiscounts ?? []);
       state.bundleDiscounts = new Map(d.bundleDiscounts ?? []);
       state.payAtSalon = new Map(d.payAtSalon ?? []);
+      state.cardHold = new Map(d.cardHold ?? []);
+      state.autoMessages = new Map(d.autoMessages ?? []);
+      state.mailOptOut = new Set(d.mailOptOut ?? []);
+      state.calendarFeeds = new Map(d.calendarFeeds ?? []);
       state.consentTexts = new Map(d.consentTexts ?? []);
       state.arrivalNotes = new Map(d.arrivalNotes ?? []);
       state.retailItems = new Map(d.retailItems ?? []);
@@ -1221,6 +1253,8 @@ export interface ShopConfig {
   quietDiscountPct?: number;
   bundlePct?: number;
   payAtSalon?: boolean;
+  cardHold?: boolean;
+  autoMessages?: AutoMessages;
   consentText?: string;
   arrivalNote?: string;
   retailItems?: RetailItem[];
@@ -1290,6 +1324,8 @@ export function exportShopConfig(shopId: string): ShopConfig {
     // a backup/restore and reach a tablet that still holds the old percent
     bundlePct: state.bundleDiscounts.get(shopId) ?? 0,
     payAtSalon: payAtSalonOf(shopId),
+    cardHold: cardHoldOf(shopId),
+    autoMessages: autoMessagesOf(shopId),
     consentText: state.consentTexts.get(shopId) ?? '',
     arrivalNote: state.arrivalNotes.get(shopId) ?? '',
     retailItems: state.retailItems.get(shopId) ?? [],
@@ -1350,6 +1386,8 @@ export function applyShopConfig(shopId: string, doc: ShopConfig): void {
     else state.bundleDiscounts.delete(shopId); // absent means off, and off must round-trip
   }
   if (doc.payAtSalon !== undefined) state.payAtSalon.set(shopId, Boolean(doc.payAtSalon));
+  if (doc.cardHold !== undefined) state.cardHold.set(shopId, Boolean(doc.cardHold));
+  if (doc.autoMessages) state.autoMessages.set(shopId, cleanAutoMessages(doc.autoMessages));
   // A synced document is untrusted input like any other — clamp it to the
   // same length its own setter enforces, rather than trust a device that may
   // have written something the setter would have refused.
@@ -3369,6 +3407,8 @@ export interface HoldInput {
   occasion?: Occasion;
   /** Typed name signing the shop's consent, when the treatment needs one. */
   consentName?: string;
+  /** The guest agreed to a review request and occasional reminders from this business by email. */
+  marketingOk?: boolean;
   idempotencyKey: string;
 }
 
@@ -3378,6 +3418,8 @@ export interface HoldResult {
   holdExpiresAt: number;
   quote: Booking['quote'];
   clientSecret: string;
+  /** set when paying at the salon needs a card as a guarantee: what it may be charged */
+  guarantee: GuaranteeFees | null;
 }
 
 export function createHold(input: HoldInput): HoldResult {
@@ -3641,6 +3683,7 @@ export function createHold(input: HoldInput): HoldResult {
     guestName: input.guestName,
     guestPhone: input.guestPhone?.trim() || undefined,
     ...frozenCommissionTerms(input),
+    marketingOk: input.marketingOk || undefined,
     referredBy: input.referralCode && referralUsable(input.referralCode, input.deviceId) ? state.referralCodes.get(input.referralCode.trim().toUpperCase()) : undefined,
     guestEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.guestEmail?.trim() ?? '') ? input.guestEmail!.trim().slice(0, 120) : undefined,
     guestNote: input.guestNote?.trim() || undefined,
@@ -3687,6 +3730,7 @@ export function createHold(input: HoldInput): HoldResult {
     holdExpiresAt: booking.holdExpiresAt!,
     quote: booking.quote,
     clientSecret: `demo_pi_${id}`,
+    guarantee: cardHoldRequired(booking) ? guaranteeFees(booking) : null,
   };
   state.idempotency.set(input.idempotencyKey, result);
   persist();
@@ -3823,6 +3867,7 @@ export function confirmBooking(id: string, payment?: { method: PaymentMethod; la
   if (atSalon) {
     if (!payAtSalonOf(b.shopId)) throw new Error('at_salon_not_offered');
     if (b.quote.depositCents > 0) throw new Error('deposit_required');
+    if (cardHoldRequired(b) && !b.cardOnFile) throw new Error('card_required');
   }
   // Two holds can quote the same card; only one of them can actually spend it.
   if (b.voucherCode && b.giftCents) {
@@ -3831,6 +3876,10 @@ export function confirmBooking(id: string, payment?: { method: PaymentMethod; la
   }
   b.status = 'confirmed';
   b.confirmedAt = Date.now();
+  if (b.replaces) {
+    const old = state.bookings.get(b.replaces);
+    if (old) old.replacedBy = b.id;
+  }
   b.holdExpiresAt = null;
   b.paidCents = atSalon ? 0 : b.quote.depositCents > 0 ? b.quote.depositCents : b.quote.totalCents;
   if (payment) b.payment = payment;
@@ -3851,6 +3900,8 @@ export function cancelBooking(
   // re-run the fee on a booking that was already settled.
   if (!['hold', 'pending_payment', 'confirmed'].includes(b.status)) throw new Error('not_cancellable');
   if (opts.isNoShow && b.status !== 'confirmed') throw new Error('not_cancellable');
+  // Marking a no-show takes money from a real card: never before the visit was even due.
+  if (opts.isNoShow && !opts.preview && b.cardOnFile && Date.now() < b.startsAt) throw new Error('too_early');
   // A late-cancellation fee is a percentage of the work that was booked. Any
   // shampoo sold on a previous visit rode along in totalCents and quietly
   // inflated the fee — goods nobody is cancelling. In preview mode nothing is
@@ -3906,6 +3957,7 @@ export function cancelBooking(
       ? 'cancelled_by_customer'
       : 'cancelled_by_shop';
   b.cancellation = outcome;
+  b.cancelledAt = Date.now();
   // Asked once, at the only moment the answer is known — and from a fixed
   // list, so a year of them can actually be counted.
   if (opts.reason && CANCEL_REASONS.includes(opts.reason)) b.cancelReason = opts.reason;
@@ -4186,6 +4238,9 @@ export function bookSeries(
       });
       const child = confirmBooking(hold.bookingId);
       child.paidCents = 0; // settled at the salon, visit by visit
+      // The guest agreed to the card guarantee for this appointment and its repeats.
+      if (b.cardOnFile && cardHoldRequired(child)) child.cardOnFile = { ...b.cardOnFile };
+      if (b.marketingOk) child.marketingOk = true;
       child.seriesId = bookingId;
       booked.push(child);
     } catch (e) {
@@ -4408,6 +4463,10 @@ export function dashboardOverview(shopId: string, isoDate: string) {
       totalCents: b.quote.totalCents,
       paidCents: b.paidCents,
       payMethod: b.payment?.method ?? null,
+      // card guarantee: what a no-show may cost, and what became of the fee
+      cardLabel: b.cardOnFile?.label ?? null,
+      noShowFeeCents: b.cardOnFile ? Math.max(0, guaranteeFees(b).noShowCents - b.paidCents) : 0,
+      feeCharge: b.feeCharge ? { status: b.feeCharge.status, cents: b.feeCharge.cents } : null,
       settledBy: b.settledBy ?? null,
       checkedInAt: b.checkedInAt ?? null,
       // the last colour formula on file for this customer — for the stand-in
@@ -4534,6 +4593,9 @@ export interface BookingView {
   refPhotos: ShopPhoto[];
   retail: Array<{ itemId: string; name: string; priceCents: number; qty: number }>;
   settledBy: 'cash' | 'card' | null;
+  /** the card guaranteeing this visit (masked) and what happened to a fee */
+  cardLabel: string | null;
+  feeCharge: { status: FeeCharge['status']; cents: number } | null;
 }
 
 export function bookingsForDeviceView(deviceId: string): BookingView[] {
@@ -4581,6 +4643,8 @@ export function bookingsForDeviceView(deviceId: string): BookingView[] {
       refPhotos: b.refPhotos ?? [],
       retail: b.retail ?? [],
       settledBy: b.settledBy ?? null,
+      cardLabel: b.cardOnFile?.label ?? null,
+      feeCharge: b.feeCharge ? { status: b.feeCharge.status, cents: b.feeCharge.cents } : null,
       isPrime: b.isPrime ?? false,
     };
   });
@@ -6721,7 +6785,8 @@ function isShopEntry(b: { deviceId?: string; shopId?: string }): boolean {
 }
 
 /** The business's own booking: its link/QR, or typed in by the business itself (walk-in, phone). */
-export function isOwnBooking(b: Pick<Booking, 'source' | 'deviceId' | 'shopId'>): boolean {
+export function isOwnBooking(b: Pick<Booking, 'source' | 'deviceId' | 'shopId' | 'replaces'>): boolean {
+  if (b.replaces) return false; // a cancelled StyleNow booking, entered again
   return b.source === 'salon_link' || isShopEntry(b);
 }
 
@@ -6873,9 +6938,42 @@ function resolveBookingSource(input: { shopId: string; deviceId: string; source?
   return 'marketplace';
 }
 
+/** How long after a cancellation the same visit, booked again, still counts as the same visit. */
+export const REPLACE_WINDOW_DAYS = 14;
+
+/**
+ * Cancelling a StyleNow booking and entering it again as a walk-in (or sending
+ * the guest through the business's own link) is the same visit: it keeps the
+ * commission it had. Matched by device, phone or email; a business entry
+ * without contact details is matched by the same name for the same service.
+ * One cancelled booking can be replaced once.
+ */
+function replacedBooking(input: { shopId: string; deviceId: string; serviceIds: string[]; startsAt: number; guestName: string; guestPhone?: string; guestEmail?: string }): Booking | null {
+  const now = Date.now();
+  const phone = phoneTail(input.guestPhone);
+  const email = (input.guestEmail ?? '').trim().toLowerCase();
+  const name = input.guestName.trim().toLowerCase().replace(/\s+/g, ' ');
+  const entry = isShopEntry(input);
+  let best: Booking | null = null;
+  for (const b of state.bookings.values()) {
+    if (b.shopId !== input.shopId || (b.status !== 'cancelled_by_shop' && b.status !== 'cancelled_by_customer')) continue;
+    if (b.source !== 'marketplace' && !b.replaces) continue;
+    if (!b.commissionPct || b.replacedBy || !b.confirmedAt || !b.cancelledAt || now - b.cancelledAt > REPLACE_WINDOW_DAYS * 864e5) continue;
+    if (Math.abs(input.startsAt - b.startsAt) > 60 * 864e5) continue; // a visit months away is a new one
+    const samePerson = (!entry && b.deviceId === input.deviceId) || (phone && phoneTail(b.guestPhone) === phone) || (email && (b.guestEmail ?? '').toLowerCase() === email);
+    const sameEntry = entry && !phone && name.length >= 3 && b.guestName.trim().toLowerCase().replace(/\s+/g, ' ') === name && b.serviceIds.some((x) => input.serviceIds.includes(x));
+    if ((samePerson || sameEntry) && (!best || b.cancelledAt > best.cancelledAt!)) best = b;
+  }
+  return best;
+}
+
 /** Whose customer, and at what rate — both decided once, when the booking is made. */
-function frozenCommissionTerms(input: { shopId: string; deviceId: string; startsAt: number; source?: 'salon_link' | 'marketplace'; guestPhone?: string; guestEmail?: string }): { source: 'salon_link' | 'marketplace'; commissionPct: number } {
+function frozenCommissionTerms(input: HoldInput): { source: 'salon_link' | 'marketplace'; commissionPct: number; replaces?: string } {
   const source = resolveBookingSource(input);
+  if (source === 'salon_link') {
+    const old = replacedBooking(input);
+    if (old) return { source: 'marketplace', commissionPct: old.commissionPct!, replaces: old.id };
+  }
   const iso = new Date(input.startsAt).toISOString().slice(0, 10);
   return { source, commissionPct: source === 'salon_link' ? 0 : commissionPctOn(input.shopId, iso) };
 }
@@ -6921,6 +7019,10 @@ export interface PlatformShopRow {
   owedCents: number;
   /** customers on the business's imported list — a very large list deserves a look */
   importedCustomers: number;
+  /** StyleNow bookings the business called off in this window — a high number deserves a look */
+  cancelledByShop: number;
+  /** StyleNow visits more than a day past that were never marked done, no-show or cancelled */
+  openPast: number;
 }
 
 /**
@@ -6929,7 +7031,7 @@ export interface PlatformShopRow {
  * completed bookings paid online, so pay-at-salon visits carry none, and
  * nothing at all during a salon's first free months on the platform.
  */
-export function platformOverview(fromIso: string, toIso: string): { rows: PlatformShopRow[]; totals: Omit<PlatformShopRow, 'shopId' | 'name' | 'district' | 'registered' | 'paused' | 'noShowPct' | 'ratingAvg' | 'liveSince' | 'freeUntil' | 'payouts' | 'owedCents' | 'importedCustomers'> } {
+export function platformOverview(fromIso: string, toIso: string): { rows: PlatformShopRow[]; totals: Omit<PlatformShopRow, 'shopId' | 'name' | 'district' | 'registered' | 'paused' | 'noShowPct' | 'ratingAvg' | 'liveSince' | 'freeUntil' | 'payouts' | 'owedCents' | 'importedCustomers' | 'cancelledByShop' | 'openPast'> } {
   const from = dayStart(fromIso);
   const to = dayStart(addDays(toIso, 1));
   const rows = new Map<string, PlatformShopRow & { noShows: number; settled: number; chargeable: number }>();
@@ -6938,7 +7040,7 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
       shopId: s.id, name: s.name, district: s.district, registered: state.registeredShops.has(s.id),
       paused: state.pausedShops.has(s.id), bookings: 0, volumeCents: 0, onlineCompletedCents: 0,
       commissionCents: 0, noShowPct: null, ratingAvg: s.ratingAvg, noShows: 0, settled: 0,
-      liveSince: shopLiveSince(s.id), freeUntil: commissionFreeUntil(s.id), chargeable: 0, owedCents: commissionOwedBy(s.id), importedCustomers: importedCustomerCount(s.id),
+      liveSince: shopLiveSince(s.id), freeUntil: commissionFreeUntil(s.id), chargeable: 0, owedCents: commissionOwedBy(s.id), importedCustomers: importedCustomerCount(s.id), cancelledByShop: 0, openPast: 0,
       payouts: (() => {
         const a = state.payoutAccounts.get(s.id);
         return !a ? 'none' : a.payoutsEnabled ? 'ready' : 'pending';
@@ -6953,6 +7055,10 @@ export function platformOverview(fromIso: string, toIso: string): { rows: Platfo
     if (b.status === 'confirmed' || b.status === 'completed') r.volumeCents += b.quote.totalCents;
     if (b.status === 'completed' || b.status === 'no_show') r.settled += 1;
     if (b.status === 'no_show') r.noShows += 1;
+    if (!isOwnBooking(b) && !b.deviceId.startsWith('demo:')) {
+      if (b.status === 'cancelled_by_shop') r.cancelledByShop += 1;
+      if (b.status === 'confirmed' && b.endsAt < Date.now() - 864e5) r.openPast += 1;
+    }
     if (b.status === 'completed') {
       if (b.payment && b.payment.method !== 'at_salon') r.onlineCompletedCents += b.quote.totalCents;
       // StyleNow's share: marketplace guests after the free months + half the Prime premium
@@ -7458,6 +7564,9 @@ export function eraseMyData(deviceId: string): number {
     // both as personal as anything else erasure covers
     delete b.refPhotos;
     delete b.consent;
+    delete b.marketingOk;
+    // The card stays only while it still guarantees an open visit or an unpaid fee.
+    if (cardNoLongerNeeded(b)) delete b.cardOnFile;
     touched += 1;
   }
   for (const [k, thread] of state.messages) {
@@ -10271,4 +10380,338 @@ export function setupProgress(shopId: string): SetupProgress {
     { id: 'invite', done: state.salonReferrals.some((r) => r.referrerShopId === shopId) },
   ];
   return { steps, done: steps.filter((x) => x.done).length, total: steps.length };
+}
+
+// ---- card on file: a pay-at-salon visit guaranteed against no-shows ---------------------
+
+export interface CardOnFile {
+  /** masked, e.g. "Visa ····4242" */
+  label: string;
+  /** the exact wording the guest agreed to, and when */
+  consentText: string;
+  at: number;
+  /** processor references; absent for the demo checkout */
+  customerId?: string;
+  paymentMethodId?: string;
+}
+
+export interface FeeCharge {
+  status: 'pending' | 'paid' | 'failed' | 'waived' | 'refunded';
+  cents: number;
+  at: number;
+  paymentIntentId?: string;
+  error?: string;
+  attempts: number;
+}
+
+/** Card processors refuse smaller amounts. */
+export const MIN_CARD_FEE_CENTS = 50;
+
+/** Off until the business switches it on. */
+export function cardHoldOf(shopId: string): boolean {
+  return state.cardHold.get(shopId) ?? false;
+}
+
+export function setCardHold(shopId: string, on: boolean): void {
+  if (!shopById(shopId)) throw new Error('shop_not_found');
+  state.cardHold.set(shopId, Boolean(on));
+  persist();
+}
+
+/** The most a guest can be charged for not turning up / for cancelling too late. */
+export interface GuaranteeFees {
+  noShowCents: number;
+  lateCents: number;
+  freeUntilHours: number;
+}
+
+export function guaranteeFees(b: Pick<Booking, 'quote' | 'policySnapshot'>): GuaranteeFees {
+  const part = (pct: number) => Math.min(b.quote.totalCents, Math.round((b.quote.totalCents * pct) / 100));
+  return { noShowCents: part(b.policySnapshot.noShowFeePercent), lateCents: part(b.policySnapshot.lateFeePercent), freeUntilHours: b.policySnapshot.freeUntilHours };
+}
+
+/** Must this booking leave a card before "pay at the salon" is accepted? */
+export function cardHoldRequired(b: Booking): boolean {
+  if (!cardHoldOf(b.shopId) || isShopEntry(b) || b.quote.depositCents > 0) return false;
+  const f = guaranteeFees(b);
+  return Math.max(f.noShowCents, f.lateCents) >= MIN_CARD_FEE_CENTS;
+}
+
+/** Several seats booked together are one guarantee: one card, one text, the fees added up. */
+export function sumGuarantee(list: Array<GuaranteeFees | null>): (GuaranteeFees & { seats: number }) | null {
+  const all = list.filter((g): g is GuaranteeFees => g !== null);
+  if (!all.length) return null;
+  return {
+    noShowCents: all.reduce((n, g) => n + g.noShowCents, 0),
+    lateCents: all.reduce((n, g) => n + g.lateCents, 0),
+    freeUntilHours: Math.max(...all.map((g) => g.freeUntilHours)),
+    seats: all.length,
+  };
+}
+
+/** The guarantee for a booking together with everyone booked in the same party. */
+export function guaranteeOf(bookingId: string): (GuaranteeFees & { seats: number }) | null {
+  const b = state.bookings.get(bookingId);
+  if (!b) return null;
+  const party = b.duoId ? [...state.bookings.values()].filter((x) => x.duoId === b.duoId && !x.status.startsWith('cancelled')) : [b];
+  return sumGuarantee(party.map((x) => (cardHoldRequired(x) ? guaranteeFees(x) : null)));
+}
+
+/** The wording the guest agrees to — shown at checkout and stored with the booking, word for word. */
+export function guaranteeText(lang: 'de' | 'en', shopName: string, f: GuaranteeFees & { seats?: number }): string {
+  const many = (f.seats ?? 1) > 1;
+  const eur = (c: number) => new Intl.NumberFormat(lang === 'de' ? 'de-DE' : 'en-GB', { style: 'currency', currency: 'EUR' }).format(c / 100);
+  if (lang === 'de') {
+    return `Ich bin einverstanden, dass StyleNow diese Karte für meinen Termin bei ${shopName} belastet: mit ${many ? 'bis zu ' : ''}${eur(f.noShowCents)}, wenn ${many ? 'jemand von uns' : 'ich'} nicht ${many ? 'erscheint' : 'erscheine'}${f.lateCents > 0 ? `, und mit ${many ? 'bis zu ' : ''}${eur(f.lateCents)}, wenn ich weniger als ${f.freeUntilHours} Stunden vorher absage` : ''}. Jetzt wird nichts abgebucht. Das gilt auch für Folgetermine, die ich aus diesem Termin buche (zum jeweiligen Preis). Die Karte wird nach dem Termin gelöscht.`;
+  }
+  return `I agree that StyleNow may charge this card for my appointment at ${shopName}: ${many ? 'up to ' : ''}${eur(f.noShowCents)} if ${many ? 'one of us does' : 'I do'} not turn up${f.lateCents > 0 ? `, and ${many ? 'up to ' : ''}${eur(f.lateCents)} if I cancel less than ${f.freeUntilHours} hours before` : ''}. Nothing is charged now. This also covers repeat appointments I book from this one (at their price). The card is deleted after the visit.`;
+}
+
+export function recordCardOnFile(bookingId: string, card: Omit<CardOnFile, 'at'>): Booking {
+  const b = state.bookings.get(bookingId);
+  if (!b) throw new Error('not_found');
+  if (!card.consentText.trim()) throw new Error('consent_required');
+  if (!['hold', 'pending_payment', 'confirmed'].includes(b.status)) throw new HoldExpired();
+  b.cardOnFile = { ...card, label: card.label.slice(0, 40), consentText: card.consentText.slice(0, 1000), at: Date.now() };
+  persist();
+  return b;
+}
+
+/** What the agreed fee still has to take from the card, after what was already paid and kept. */
+export function feeDueOnCard(b: Booking): number {
+  if (!b.cardOnFile || !b.cancellation || b.status === 'cancelled_by_shop') return 0;
+  const due = b.cancellation.feeCents - b.paidCents;
+  return due >= MIN_CARD_FEE_CENTS ? due : 0;
+}
+
+/**
+ * Reserve the charge before talking to the processor: whoever calls second
+ * (a double click, a retry racing the first) gets null and charges nothing.
+ */
+export function beginFeeCharge(bookingId: string): { cents: number; attempt: number; card: CardOnFile } | null {
+  const b = state.bookings.get(bookingId);
+  if (!b || (b.feeCharge && b.feeCharge.status !== 'failed')) return null;
+  const cents = feeDueOnCard(b);
+  if (cents <= 0) return null;
+  const attempts = (b.feeCharge?.attempts ?? 0) + 1;
+  b.feeCharge = { status: 'pending', cents, at: Date.now(), attempts };
+  persist();
+  return { cents, attempt: attempts, card: b.cardOnFile! };
+}
+
+/** Charges that were started but never got an answer (a crash, a dead connection). */
+export function feeChargesPending(olderThanMs: number, now = Date.now()): Array<{ bookingId: string; cents: number; attempt: number; card: CardOnFile }> {
+  return [...state.bookings.values()]
+    .filter((b) => b.feeCharge?.status === 'pending' && b.cardOnFile && b.feeCharge.at <= now - olderThanMs)
+    .map((b) => ({ bookingId: b.id, cents: b.feeCharge!.cents, attempt: b.feeCharge!.attempts, card: b.cardOnFile! }));
+}
+
+export function finishFeeCharge(bookingId: string, result: { ok: true; paymentIntentId?: string } | { ok: false; error: string }): void {
+  const b = state.bookings.get(bookingId);
+  if (!b?.feeCharge || b.feeCharge.status !== 'pending') return;
+  b.feeCharge = result.ok
+    ? { ...b.feeCharge, status: 'paid', at: Date.now(), paymentIntentId: result.paymentIntentId, error: undefined }
+    : { ...b.feeCharge, status: 'failed', at: Date.now(), error: result.error.slice(0, 120) };
+  persist();
+}
+
+/** The business lets it go: an unpaid fee is dropped; a paid one must be refunded (returns what to send back). */
+export function waiveFee(shopId: string, bookingId: string): { refundCents: number; paymentIntentId?: string } {
+  const b = state.bookings.get(bookingId);
+  if (!b || b.shopId !== shopId) throw new Error('not_found');
+  const f = b.feeCharge;
+  if (f?.status === 'pending') throw new Error('in_progress');
+  if (f?.status === 'waived' || f?.status === 'refunded') return { refundCents: 0 };
+  if (f?.status === 'paid') {
+    b.feeCharge = { ...f, status: 'refunded', at: Date.now() };
+    persist();
+    return { refundCents: f.cents, paymentIntentId: f.paymentIntentId };
+  }
+  const cents = feeDueOnCard(b);
+  if (!f && cents <= 0) throw new Error('nothing_due');
+  b.feeCharge = { status: 'waived', cents: f?.cents ?? cents, at: Date.now(), attempts: f?.attempts ?? 0 };
+  persist();
+  return { refundCents: 0 };
+}
+
+/** A refund the processor refused is not a refund: put the fee back to "paid". */
+export function undoFeeRefund(bookingId: string): void {
+  const b = state.bookings.get(bookingId);
+  if (b?.feeCharge?.status === 'refunded') b.feeCharge = { ...b.feeCharge, status: 'paid' };
+  persist();
+}
+
+/** The visit is over (or the fee settled): there is no reason left to keep the card. */
+export function cardNoLongerNeeded(b: Booking): boolean {
+  if (!b.cardOnFile) return false;
+  if (b.status === 'completed' || b.status === 'cancelled_by_shop') return true;
+  if (b.status === 'hold' || b.status === 'pending_payment') return (b.holdExpiresAt ?? 0) < Date.now();
+  if (b.status === 'confirmed') return false;
+  return feeDueOnCard(b) === 0 || ['paid', 'waived', 'refunded'].includes(b.feeCharge?.status ?? '');
+}
+
+export function bookingsWithStaleCards(): Booking[] {
+  return [...state.bookings.values()].filter(cardNoLongerNeeded);
+}
+
+/** Drop the card; returns the processor's reference when no other booking still relies on it. */
+export function forgetCard(bookingId: string): string | null {
+  const b = state.bookings.get(bookingId);
+  if (!b || !cardNoLongerNeeded(b)) return null;
+  const pm = b.cardOnFile!.paymentMethodId;
+  delete b.cardOnFile;
+  persist();
+  if (!pm) return null;
+  for (const x of state.bookings.values()) if (x.cardOnFile?.paymentMethodId === pm) return null;
+  return pm;
+}
+
+// ---- follow-up emails: review request and "we miss you" --------------------------------
+//
+// Both are advertising in the eyes of German law, so they only ever go to
+// guests who agreed (the tick box at checkout, or the marketing consent in
+// their account), and every one of them carries a way out that is honoured.
+
+export interface AutoMessages {
+  review: boolean;
+  winback: boolean;
+  /** weeks without a visit before "we miss you" goes out */
+  winbackWeeks: number;
+}
+
+function cleanAutoMessages(m: Partial<AutoMessages>): AutoMessages {
+  const w = Math.round(Number(m.winbackWeeks));
+  return { review: m.review !== false, winback: m.winback === true, winbackWeeks: Number.isFinite(w) ? Math.min(52, Math.max(4, w)) : 8 };
+}
+
+export function autoMessagesOf(shopId: string): AutoMessages {
+  return state.autoMessages.get(shopId) ?? { review: true, winback: false, winbackWeeks: 8 };
+}
+
+export function setAutoMessages(shopId: string, patch: Partial<AutoMessages>): AutoMessages {
+  if (!shopById(shopId)) throw new Error('shop_not_found');
+  const next = cleanAutoMessages({ ...autoMessagesOf(shopId), ...patch });
+  state.autoMessages.set(shopId, next);
+  persist();
+  return next;
+}
+
+export function optOutOfMail(shopId: string, email: string): void {
+  state.mailOptOut.add(`${shopId}:${email.trim().toLowerCase()}`);
+  persist();
+}
+
+function mayFollowUp(b: Booking): boolean {
+  const email = (b.guestEmail ?? '').toLowerCase();
+  if (!email || state.mailOptOut.has(`${b.shopId}:${email}`)) return false;
+  const consents = state.accounts.get(email)?.profile.consents as { marketing?: boolean } | undefined;
+  return b.marketingOk === true || consents?.marketing === true;
+}
+
+const DAY_MS = 864e5;
+
+/** Completed 2 hours to 7 days ago, not reviewed, not asked — and nobody is asked twice within 90 days. */
+export function reviewRequestsDue(now = Date.now(), minAgeMs = 2 * 36e5): Booking[] {
+  const asked = new Map<string, number>();
+  const due = new Map<string, Booking>();
+  const key = (b: Booking) => `${b.shopId}:${(b.guestEmail ?? '').toLowerCase()}`;
+  for (const b of state.bookings.values()) if (b.reviewAskedAt) asked.set(key(b), Math.max(asked.get(key(b)) ?? 0, b.reviewAskedAt));
+  for (const b of state.bookings.values()) {
+    const done = b.completedAt ?? 0;
+    if (b.status !== 'completed' || b.review || b.reviewAskedAt || !done || done > now - minAgeMs || done < now - 7 * DAY_MS) continue;
+    if (!autoMessagesOf(b.shopId).review || !mayFollowUp(b) || (asked.get(key(b)) ?? 0) > now - 90 * DAY_MS) continue;
+    const other = due.get(key(b));
+    if (!other || (other.completedAt ?? 0) < done) due.set(key(b), b);
+  }
+  return [...due.values()];
+}
+
+/** Last visit longer ago than the business's own limit, nothing booked, and not written to about it yet. */
+export function winbacksDue(now = Date.now()): Booking[] {
+  const last = new Map<string, Booking>();
+  const upcoming = new Set<string>();
+  const key = (b: Booking) => `${b.shopId}:${(b.guestEmail ?? '').toLowerCase()}`;
+  for (const b of state.bookings.values()) {
+    if (!b.guestEmail || !state.autoMessages.get(b.shopId)?.winback) continue;
+    if (b.status === 'confirmed' || (b.status === 'pending_payment' && (b.holdExpiresAt ?? 0) > now)) upcoming.add(key(b));
+    if (b.status !== 'completed') continue;
+    const prev = last.get(key(b));
+    if (!prev || (prev.completedAt ?? prev.startsAt) < (b.completedAt ?? b.startsAt)) last.set(key(b), b);
+  }
+  return [...last.entries()]
+    .filter(([k, b]) => {
+      const age = now - (b.completedAt ?? b.startsAt);
+      // a year is long enough: whoever has not come back by then has moved on
+      return !upcoming.has(k) && !b.winbackAt && age >= autoMessagesOf(b.shopId).winbackWeeks * 7 * DAY_MS && age <= 365 * DAY_MS && mayFollowUp(b);
+    })
+    .map(([, b]) => b);
+}
+
+export function markFollowUpSent(bookingId: string, kind: 'review' | 'winback', now = Date.now()): void {
+  const b = state.bookings.get(bookingId);
+  if (!b) return;
+  if (kind === 'review') b.reviewAskedAt = now;
+  else b.winbackAt = now;
+  persist();
+}
+
+// ---- calendar subscription (iCal) ------------------------------------------------------
+
+export interface CalendarFeed {
+  shopId: string;
+  /** one team member's appointments, or null for the whole business */
+  staffId: string | null;
+  createdAt: number;
+}
+
+export function calendarFeedOf(shopId: string, staffId: string | null): string | null {
+  for (const [token, f] of state.calendarFeeds) if (f.shopId === shopId && f.staffId === staffId) return token;
+  return null;
+}
+
+/** A fresh secret address; the previous one stops working at once. */
+export function setCalendarFeed(shopId: string, staffId: string | null, token: string): void {
+  if (!shopById(shopId)) throw new Error('shop_not_found');
+  if (staffId && !effectiveStaff(shopId).some((x) => x.id === staffId)) throw new Error('staff_not_found');
+  if (token.length < 32) throw new Error('weak_token');
+  removeCalendarFeed(shopId, staffId);
+  state.calendarFeeds.set(token, { shopId, staffId, createdAt: Date.now() });
+  persist();
+}
+
+export function removeCalendarFeed(shopId: string, staffId: string | null): void {
+  for (const [token, f] of state.calendarFeeds) if (f.shopId === shopId && f.staffId === staffId) state.calendarFeeds.delete(token);
+  persist();
+}
+
+export interface CalendarFeedEvent {
+  id: string;
+  startsAt: number;
+  endsAt: number;
+  guestName: string;
+  services: string;
+  staffName: string;
+  reference: string;
+}
+
+/** Appointments from 30 days back to a year ahead; null when the address is unknown or was reset. */
+export function calendarFeedEvents(token: string, now = Date.now()): { name: string; staffId: string | null; events: CalendarFeedEvent[] } | null {
+  const feed = state.calendarFeeds.get(token);
+  const shop = feed ? shopById(feed.shopId) : undefined;
+  if (!feed || !shop) return null;
+  const staff = new Map(effectiveStaff(shop.id).map((x) => [x.id, x.name]));
+  if (feed.staffId && !staff.has(feed.staffId)) return null; // left the team: the address dies with the seat
+  const events = [...state.bookings.values()]
+    .filter((b) => b.shopId === feed.shopId && (!feed.staffId || b.staffId === feed.staffId) && (b.status === 'confirmed' || b.status === 'completed') && b.startsAt > now - 30 * DAY_MS && b.startsAt < now + 365 * DAY_MS)
+    .sort((a, b) => a.startsAt - b.startsAt)
+    .map((b) => ({
+      id: b.id,
+      startsAt: b.startsAt,
+      endsAt: b.endsAt,
+      guestName: b.guestName,
+      services: b.serviceIds.map((id) => serviceOf(shop, id)?.name.de ?? id).join(' + '),
+      staffName: staff.get(b.staffId) ?? '',
+      reference: b.reference,
+    }));
+  return { name: feed.staffId ? `${shop.name} – ${staff.get(feed.staffId)}` : shop.name, staffId: feed.staffId, events };
 }

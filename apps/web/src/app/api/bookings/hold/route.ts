@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
       guestEmail: typeof body.guestEmail === 'string' && body.guestEmail ? body.guestEmail : sessionAccount(req)?.email,
       source: body.source === 'salon_link' ? 'salon_link' : 'marketplace',
       referralCode: typeof body.referralCode === 'string' ? body.referralCode.slice(0, 12) : undefined,
+      marketingOk: body.marketingOk === true,
       guestNote: body.guestNote || undefined,
       voucherCode: body.voucherCode || undefined,
       pointsToSpend: typeof body.pointsToSpend === 'number' ? body.pointsToSpend : undefined,

@@ -7,11 +7,15 @@
  */
 import { shareImage, stickerPng, storyPng } from '@/lib/share-images';
 import { PushSettings } from '@/components/PushSettings';
+import { CalendarFeedPanel } from '@/components/CalendarFeedPanel';
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { shopHref } from '@/lib/shop-href';
 import {
   apiSetShopLogo,
+  apiFollowUps,
+  apiSetFollowUps,
+  type ShopFollowUps,
   apiPayoutStatus,
   apiShopSlug,
   apiSalonReferralStats,
@@ -247,6 +251,21 @@ function ShopTab({
       <section className="section">
         <h2>🏪 {t('pl_title')}</h2>
         <PayAtSalonPanel shopId={shopId} onChanged={(msg) => setToast(msg)} />
+      </section>
+
+      <section className="section">
+        <h2>💳 {t('gk_set_title')}</h2>
+        <CardHoldPanel shopId={shopId} onChanged={(msg) => setToast(msg)} />
+      </section>
+
+      <section className="section">
+        <h2>💌 {t('fo_title')}</h2>
+        <FollowUpPanel shopId={shopId} onChanged={(msg) => setToast(msg)} />
+      </section>
+
+      <section className="section">
+        <h2>📆 {t('kf_title')}</h2>
+        <CalendarFeedPanel shopId={shopId} staffId={null} />
       </section>
 
       <section className="section">
@@ -1196,8 +1215,8 @@ function PayAtSalonPanel({ shopId, onChanged }: { shopId: string; onChanged: (ms
   return (
     <div className="panel">
       <p style={{ fontSize: '0.8rem', color: 'var(--ink-soft)', marginBottom: 10 }}>{t('pl_shop_hint')}</p>
-      <label className="switch" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-        <input
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+        <span className="switch"><input
           type="checkbox"
           checked={on}
           aria-label={t('pl_shop_toggle')}
@@ -1207,9 +1226,87 @@ function PayAtSalonPanel({ shopId, onChanged }: { shopId: string; onChanged: (ms
             void apiSetPayAtSalon(shopId, next).then(() => onChanged('🏪 ' + t('pl_shop_saved')));
           }}
         />
-        <span className="knob" />
+        <span className="knob" /></span>
         <span style={{ fontSize: '0.86rem' }}>{t('pl_shop_toggle')}</span>
       </label>
+    </div>
+  );
+}
+
+/** No card, no "pay at the salon" — the cure for no-shows, at the owner's choice. */
+function CardHoldPanel({ shopId, onChanged }: { shopId: string; onChanged: (msg: string) => void }) {
+  const { t } = useI18n();
+  const [s, setS] = useState<ShopFollowUps | null>(null);
+  useEffect(() => {
+    if (!shopId) return;
+    void apiFollowUps(shopId).then(setS);
+  }, [shopId]);
+  if (!s) return <div className="spinner" />;
+  const noFees = !s.policy || (s.policy.noShowFeePercent <= 0 && s.policy.lateFeePercent <= 0);
+  return (
+    <div className="panel">
+      <p style={{ fontSize: '0.8rem', color: 'var(--ink-soft)', marginBottom: 10 }}>{t('gk_set_hint')}</p>
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+        <span className="switch"><input
+          type="checkbox"
+          checked={s.cardHold}
+          aria-label={t('gk_set_toggle')}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setS({ ...s, cardHold: next });
+            void apiSetFollowUps(shopId, { cardHold: next }).then(
+              () => onChanged('💳 ' + t('team_saved')),
+              () => { setS({ ...s, cardHold: !next }); onChanged('⚠️ ' + t('gk_action_failed')); },
+            );
+          }}
+        />
+        <span className="knob" /></span>
+        <span style={{ fontSize: '0.86rem' }}>{t('gk_set_toggle')}</span>
+      </label>
+      <p style={{ fontSize: '0.8rem', marginTop: 10, color: noFees ? 'var(--danger)' : 'var(--ink-soft)' }}>
+        {noFees ? t('gk_set_nofee') : t('gk_set_fees', { noshow: s.policy!.noShowFeePercent, late: s.policy!.lateFeePercent, h: s.policy!.freeUntilHours })}
+      </p>
+    </div>
+  );
+}
+
+/** Review requests and "we miss you" — sent by the server, only to guests who agreed. */
+function FollowUpPanel({ shopId, onChanged }: { shopId: string; onChanged: (msg: string) => void }) {
+  const { t } = useI18n();
+  const [s, setS] = useState<ShopFollowUps | null>(null);
+  useEffect(() => {
+    if (!shopId) return;
+    void apiFollowUps(shopId).then(setS);
+  }, [shopId]);
+  if (!s) return <div className="spinner" />;
+  const save = (patch: Partial<ShopFollowUps['autoMessages']>) => {
+    const before = s;
+    setS({ ...s, autoMessages: { ...s.autoMessages, ...patch } });
+    void apiSetFollowUps(shopId, { autoMessages: patch }).then(
+      () => onChanged('💌 ' + t('team_saved')),
+      () => { setS(before); onChanged('⚠️ ' + t('gk_action_failed')); },
+    );
+  };
+  return (
+    <div className="panel stack">
+      <p style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{t('fo_hint')}</p>
+      {(['review', 'winback'] as const).map((k) => (
+        <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="switch"><input type="checkbox" checked={s.autoMessages[k]} aria-label={t(`fo_${k}`)} onChange={(e) => save({ [k]: e.target.checked })} />
+          <span className="knob" /></span>
+          <span style={{ fontSize: '0.86rem' }}>{t(`fo_${k}`)}</span>
+        </label>
+      ))}
+      {s.autoMessages.winback && (
+        <label className="chip" style={{ alignSelf: 'flex-start' }}>
+          {t('fo_weeks')}
+          <select value={s.autoMessages.winbackWeeks} onChange={(e) => save({ winbackWeeks: Number(e.target.value) })}>
+            {[...new Set([4, 6, 8, 10, 12, 16, 26, s.autoMessages.winbackWeeks])].sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>{t('fo_weeks_n', { n })}</option>
+            ))}
+          </select>
+        </label>
+      )}
     </div>
   );
 }
@@ -1455,6 +1552,7 @@ function PayoutsPanel({ shopId, ownerKey, onChanged }: { shopId: string; ownerKe
       </p>
       <p className="muted">{t('po_free', { date, pct: st.commissionPct })}</p>
       {st.ownCustomersFree && <p className="muted po-own">🤝 {t('po_own')}</p>}
+      <p className="muted">🔁 {t('po_replace')}</p>
       {st.waitingCents > 0 && !ready && <p><b>{t('po_waiting', { amount: money(st.waitingCents, lang) })}</b></p>}
       {st.deadline && !ready && <p className="muted">{t('po_deadline', { date: new Date(st.deadline).toLocaleDateString(locale) })}</p>}
       {!ready && (
@@ -1591,6 +1689,48 @@ function BookingLinkPanel({ shopId, shopName, onChanged }: { shopId: string; sho
           <li>{t('gr_step_counter')}</li>
           <li>{t('gr_step_whatsapp')}</li>
         </ol>
+        <WebsiteButton link={link.replace('utm_medium=link', 'utm_medium=website')} onChanged={onChanged} />
+      </div>
+    </div>
+  );
+}
+
+/** "Book now" for the business's own website: copy, paste, done. Bookings through it stay commission-free. */
+function WebsiteButton({ link, onChanged }: { link: string; onChanged: (msg: string) => void }) {
+  const { t } = useI18n();
+  const [plain, setPlain] = useState(false);
+  const [label, setLabel] = useState('');
+  const [color, setColor] = useState('#e8445a');
+  const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const text = label.trim() || t('wk_label');
+  const base = `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}`;
+  const style = `display:inline-block;padding:14px 26px;border-radius:999px;background:${color};color:#fff;font:700 16px system-ui,sans-serif;text-decoration:none`;
+  const code = plain
+    ? `<a href="${attr(link)}" target="_blank" rel="noopener" style="${style}">${attr(text)}</a>`
+    : `<script async src="${base}/embed.js" data-url="${attr(link)}" data-text="${attr(text)}" data-color="${color}"></script>`;
+  return (
+    <div style={{ marginTop: 14 }}>
+      <h3 style={{ fontSize: '0.95rem', marginBottom: 4 }}>🌐 {t('wk_title')}</h3>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 8 }}>{t('wk_sub')}</p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <input className="input" style={{ flex: 1, minWidth: 150 }} maxLength={40} placeholder={t('wk_label')} aria-label={t('wk_label')} value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input type="color" aria-label={t('wk_color')} value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 44, height: 40, border: 'none', background: 'none', padding: 0 }} />
+        <a href={link} target="_blank" rel="noreferrer" style={{ display: 'inline-block', padding: '10px 18px', borderRadius: 999, background: color, color: '#fff', fontWeight: 700, textDecoration: 'none' }}>{text}</a>
+      </div>
+      <textarea className="input" readOnly rows={4} value={code} aria-label={t('wk_title')} onFocus={(e) => e.target.select()} style={{ fontFamily: 'ui-monospace, monospace', fontSize: '0.74rem', wordBreak: 'break-all' }} />
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+        <button
+          className="btn btn-primary sm"
+          onClick={() => {
+            void navigator.clipboard?.writeText(code);
+            onChanged('✓ ' + t('gr_copied'));
+          }}
+        >
+          {t('wk_copy')}
+        </button>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.8rem' }}>
+          <input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} /> {t('wk_plain')}
+        </label>
       </div>
     </div>
   );

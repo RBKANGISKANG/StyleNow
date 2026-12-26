@@ -83,6 +83,9 @@ export interface Overview {
     totalCents: number;
     paidCents: number;
     payMethod: string | null;
+    cardLabel: string | null;
+    noShowFeeCents: number;
+    feeCharge: { status: string; cents: number } | null;
     settledBy: 'cash' | 'card' | null;
     checkedInAt: number | null;
     techFormula: string | null;
@@ -226,10 +229,10 @@ export function OperatorShell({
             <Link className="btn btn-primary" href="/partner">
               {t('partner_nav')} →
             </Link>
-            <label className="btn btn-soft" style={{ cursor: 'pointer' }}>
+            <label className="btn btn-soft" style={{ cursor: 'pointer', maxWidth: '100%', flexWrap: 'wrap' }}>
               🔗 {t('own_connect')}
               <select
-                style={{ marginLeft: 8, background: 'transparent', border: 'none', outline: 'none', fontWeight: 700 }}
+                style={{ marginLeft: 8, minWidth: 0, maxWidth: '100%', background: 'transparent', border: 'none', outline: 'none', fontWeight: 700 }}
                 value=""
                 onChange={(e) => {
                   if (!e.target.value || !ownerKey) return;

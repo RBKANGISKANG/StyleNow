@@ -3940,3 +3940,17 @@ body, .panel, .shop-card, .svc-row, .topbar, .bottom-nav, .input, .search, .chip
   .adm-back { display: inline-flex; }
   .adm-field { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* ---- phones: long words (German, Finnish, …) must not push the page sideways ---- */
+.seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg button { flex: 0 0 auto; }
+@media (max-width: 480px) {
+  .results-bar { gap: 8px; }
+  .results-bar .results-count { min-width: 0; }
+  .results-bar .view-seg { flex: 0 0 auto; }
+  .results-bar .view-seg button { padding: 8px 9px; }
+  .results-bar .btn-filters { padding: 9px 12px; }
+  .bf .step { flex: 1 1 0; min-width: 0; }
+  .bf .step-label { max-width: 100%; font-size: 0.66rem; line-height: 1.2; text-align: center; overflow-wrap: anywhere; hyphens: auto; }
+}

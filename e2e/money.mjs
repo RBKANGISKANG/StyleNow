@@ -57,6 +57,29 @@ check('rule off: earlier bookings keep what was agreed', row(rows3, a2.id)?.orig
 const back = await admin('/api/admin/settings', 'PATCH', { ownCustomersFree: true });
 check('rule back on; approval switch untouched', back.j.settings?.ownCustomersFree === true && back.j.settings?.requireApproval === false);
 
+// Cancel a StyleNow booking and type the guest in again yourself: still a StyleNow booking.
+{
+  const eva = `dev-e2e-eva-${stamp}`, tel = `176 ${String(stamp).slice(-7)}`;
+  const e1 = await book(eva, SHOP.id, SHOP.service, { guestName: 'Eva Umgehung', guestPhone: `0${tel}` }, 3);
+  await call(OWNER, `/api/shop/${SHOP.id}/bookings/${e1.id}/status`, 'POST', { status: 'cancelled_by_shop' });
+  const enter = async (guestName, phone) => {
+    const at = await freeSlot(OWNER, SHOP.id, SHOP.service, e1.day);
+    const r = await call(OWNER, `/api/shop/${SHOP.id}/bookings`, 'POST', { serviceIds: [SHOP.service], staffId: null, startsAt: at.start, guestName, phone });
+    await complete(OWNER, SHOP.id, r.j.id);
+    return r.j.reference;
+  };
+  const again = await enter('Eva U.', `+49 ${tel}`);
+  const twice = await enter('Eva U.', `+49 ${tel}`);
+  const someone = await enter('Zoe Neu', `+49 177 ${String(stamp).slice(-7)}`);
+  const rows = await ledger(SHOP.id);
+  const by = (ref) => rows.find((r) => r.reference === ref);
+  check('cancelled and re-entered by the business: commission stays', by(again)?.origin === 'stylenow' && by(again).commissionCents === Math.round(by(again).grossCents * 0.12), JSON.stringify(by(again)));
+  check('…once per cancelled booking, not for ever', by(twice)?.commissionCents === 0, JSON.stringify(by(twice)));
+  check('…and a new walk-in stays free', by(someone)?.commissionCents === 0, JSON.stringify(by(someone)));
+  const adminRow = ((await admin(`/api/admin/shops?from=${today()}&to=${inDays(120)}`)).j.rows ?? []).find((r) => r.shopId === SHOP.id);
+  check('the platform owner sees bookings the business called off', adminRow?.cancelledByShop >= 1, JSON.stringify(adminRow?.cancelledByShop));
+}
+
 // Moving an appointment must not change what it costs: this business's free months ended on
 // 2026-09-01, so the front desk tries to move a StyleNow booking back into August.
 const carl = `dev-e2e-carl-${stamp}`;

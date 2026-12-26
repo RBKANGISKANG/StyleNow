@@ -15,6 +15,7 @@ import {
   apiAvailability,
   apiRescheduleBooking,
   apiSetStatus,
+  apiFeeAction,
   apiSetCustomerNote,
   apiSetTechRecord,
   apiLatestTechRecord,
@@ -44,6 +45,10 @@ export interface DialogBooking {
   /** what has actually been paid so far, and how the online part was settled */
   paidCents?: number;
   payMethod?: string | null;
+  /** card left as a guarantee, what a no-show would cost, and what became of the fee */
+  cardLabel?: string | null;
+  noShowFeeCents?: number;
+  feeCharge?: { status: string; cents: number } | null;
   /** what the customer showed the stylist, and what was sold with the visit */
   refPhotos?: Array<{ id: string; dataUrl: string; caption: string }>;
   retail?: Array<{ itemId: string; name: string; priceCents: number; qty: number }>;
@@ -73,6 +78,7 @@ export function AppointmentDialog({
   // this dialog, and the snapshot it opened with never catches up on its own.
   const [totalCents, setTotalCents] = useState(booking?.totalCents ?? 0);
   const { ask, dialog } = useConfirm();
+  const [fee, setFee] = useState(booking?.feeCharge ?? null);
 
   // Reset every time a different appointment is opened.
   useEffect(() => {
@@ -83,6 +89,7 @@ export function AppointmentDialog({
     setMoveDate(isoDateOf(booking.startsAt));
     setSlots(null);
     setTotalCents(booking.totalCents);
+    setFee(booking.feeCharge ?? null);
   }, [booking]);
 
   useEffect(() => {
@@ -98,10 +105,32 @@ export function AppointmentDialog({
 
   const setStatus = async (status: 'completed' | 'no_show', settledBy?: 'cash' | 'card') => {
     setBusy(true);
-    await apiSetStatus(shopId, booking.id, status, settledBy);
-    setBusy(false);
+    try {
+      await apiSetStatus(shopId, booking.id, status, settledBy);
+    } catch (e) {
+      onChanged('⚠️ ' + t((e as Error).message === 'too_early' ? 'gk_too_early' : 'gk_action_failed'));
+      return;
+    } finally {
+      setBusy(false);
+    }
     onChanged(status === 'completed' ? '✅ ' + t('st_completed') : '🚫 ' + t('st_no_show'));
     onClose();
+  };
+  const noShow = () => {
+    if (!booking.cardLabel) return void setStatus('no_show');
+    ask(noShowQuestion(t, lang, booking, () => setStatus('no_show')));
+  };
+  const feeAction = async (action: 'retry' | 'waive') => {
+    setBusy(true);
+    try {
+      const f = await apiFeeAction(shopId, booking.id, action);
+      setFee(f);
+      onChanged('💳 ' + t(`gk_shop_${f?.status ?? 'waived'}` as MsgKey, { fee: money(f?.cents ?? 0, lang) }));
+    } catch {
+      onChanged('⚠️ ' + t('gk_action_failed'));
+    } finally {
+      setBusy(false);
+    }
   };
   // A visit with money still owed at the counter is settled here — nothing
   // paid online at all, pay-at-salon, or (just as common) a deposit taken
@@ -149,7 +178,7 @@ export function AppointmentDialog({
                       ✓ {t('mark_completed')}
                     </button>
                   )}
-                  <button className="btn btn-ghost" disabled={busy} onClick={() => void setStatus('no_show')}>
+                  <button className="btn btn-ghost" disabled={busy} onClick={noShow}>
                     {t('mark_no_show')}
                   </button>
                   <button className="btn btn-soft" onClick={() => setMoving(true)}>
@@ -274,6 +303,26 @@ export function AppointmentDialog({
               </div>
             </div>
 
+            {fee ? (
+              <div className="ap-note">
+                <strong>💳 {t(`gk_shop_${fee.status}` as MsgKey, { fee: money(fee.cents, lang) })}</strong>
+                {(fee.status === 'failed' || fee.status === 'paid') && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                    {fee.status === 'failed' && (
+                      <button className="btn btn-primary sm" disabled={busy} onClick={() => void feeAction('retry')}>{t('gk_retry')}</button>
+                    )}
+                    <button className="btn btn-soft sm" disabled={busy} onClick={() => void feeAction('waive')}>{t(fee.status === 'paid' ? 'gk_give_back' : 'gk_waive')}</button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              live && booking.cardLabel && (
+                <p style={{ fontSize: '0.8rem', color: 'var(--ink-soft)', margin: '8px 0 0' }}>
+                  💳 {t('gk_shop_card', { card: booking.cardLabel, fee: money(booking.noShowFeeCents ?? 0, lang) })}
+                </p>
+              )
+            )}
+
             {booking.guestNote && (
               <div className="ap-note">
                 <strong>💬 {t('cus_said')}</strong>
@@ -331,6 +380,22 @@ export function AppointmentDialog({
       </Modal>
     </>
   );
+}
+
+/** Marking a no-show takes money from somebody's card — so it is a question, not a button. */
+export function noShowQuestion(
+  t: (k: MsgKey, vars?: Record<string, string | number>) => string,
+  lang: Parameters<typeof money>[1],
+  b: { guestName: string; cardLabel?: string | null; noShowFeeCents?: number },
+  run: () => Promise<void> | void,
+) {
+  return {
+    title: t('gk_ns_title', { name: b.guestName }),
+    body: t('gk_ns_body', { fee: money(b.noShowFeeCents ?? 0, lang), card: b.cardLabel ?? '' }),
+    consequences: [t('gk_ns_c1'), t('gk_ns_c2')],
+    confirmLabel: t('mark_no_show'),
+    run,
+  };
 }
 
 function TechRecordJot({
