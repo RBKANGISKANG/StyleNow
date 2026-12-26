@@ -1,0 +1,11 @@
+User-Agent: *
+Allow: /StyleNow/
+Disallow: /StyleNow/admin
+Disallow: /StyleNow/dashboard
+Disallow: /StyleNow/api
+Disallow: /StyleNow/account
+Disallow: /StyleNow/bookings
+Disallow: /StyleNow/messages
+Disallow: /StyleNow/my-day
+
+Sitemap: https://stylenow.app/StyleNow/sitemap.xml
