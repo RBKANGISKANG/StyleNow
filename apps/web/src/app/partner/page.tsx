@@ -10,6 +10,7 @@
 import { apiLeadPrefill, apiSalonReferrerName } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { PARTNER_TERMS_VERSION } from '@/lib/legal';
 import { useI18n } from '@/lib/i18n';
 import { useAuth } from '@/lib/auth';
 import { apiPartnerApply, apiMyApplications, apiCustomCategories, apiAddCustomCategory } from '@/lib/api';
@@ -206,7 +207,7 @@ export default function PartnerPage() {
         noShowFeePercent: Number(noShowPct),
         depositPercent: Number(depositPct),
       },
-      consents: { partnerTerms: acceptTerms, accuracy: acceptTruth, submittedAt: new Date().toISOString() },
+      consents: { partnerTerms: acceptTerms, termsVersion: PARTNER_TERMS_VERSION, accuracy: acceptTruth, submittedAt: new Date().toISOString() },
       locale: lang,
       leadId: new URLSearchParams(window.location.search).get('lead') ?? undefined,
       salonRef: invitedBy?.code,
@@ -559,6 +560,12 @@ export default function PartnerPage() {
             <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} style={{ marginTop: 3, width: 16, height: 16, accentColor: 'var(--primary)' }} />
             <span style={!acceptTerms ? { color: 'var(--danger)' } : undefined}>{t('p_terms')}</span>
           </label>
+          <p className="partner-legal" style={{ fontSize: '0.78rem', margin: '-4px 0 0 26px', display: 'flex', gap: '4px 14px', flexWrap: 'wrap' }}>
+            {/* new tab: leaving would throw the half-filled form away */}
+            <Link href="/partner-terms" target="_blank" style={{ textDecoration: 'underline' }}>{t('ft_partner_terms')}</Link>
+            <Link href="/dpa" target="_blank" style={{ textDecoration: 'underline' }}>{t('ft_dpa')}</Link>
+            <a href="https://stripe.com/legal/connect-account" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>Stripe Connected Account Agreement</a>
+          </p>
           <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: '0.83rem', cursor: 'pointer' }}>
             <input type="checkbox" checked={acceptTruth} onChange={(e) => setAcceptTruth(e.target.checked)} style={{ marginTop: 3, width: 16, height: 16, accentColor: 'var(--primary)' }} />
             <span style={!acceptTruth ? { color: 'var(--danger)' } : undefined}>{t('p_truth')}</span>

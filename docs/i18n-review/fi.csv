@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Ei myynnissä juuri nyt: näitä kortteja ei voi vielä maksaa verkossa. Jo myydyt kortit ovat edelleen voimassa.","","",""
 "pm_own_till","For the salon’s own till","Liikkeen omaan kassaan","","",""
 "zb_online","Paid online","Maksettu verkossa","","",""
+"ft_partner_terms","Partner Terms (salons)","Kumppaniehdot (liikkeet)","","",""
+"ft_dpa","Data processing agreement (AVV)","Tietojenkäsittelysopimus (AVV)","","",""

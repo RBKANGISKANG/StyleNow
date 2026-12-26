@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Зараз не продаються: ці картки поки не можна оплатити онлайн. Уже продані картки залишаються дійсними.","","",""
 "pm_own_till","For the salon’s own till","Для власної каси салону","","",""
 "zb_online","Paid online","Оплачено онлайн","","",""
+"ft_partner_terms","Partner Terms (salons)","Умови для партнерів (салони)","","",""
+"ft_dpa","Data processing agreement (AVV)","Договір про обробку даних (AVV)","","",""

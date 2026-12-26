@@ -2941,7 +2941,7 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.015em; }
 /* --- info pages (about, contact, legal) ------------------------------------- */
 .info-page { max-width: 720px; margin: 0 auto; padding: 10px 0 30px; }
 .info-head { margin: 14px 0 6px; }
-.info-head h1 { font-size: 1.7rem; margin-bottom: 8px; }
+.info-head h1 { overflow-wrap: anywhere; hyphens: auto; font-size: 1.7rem; margin-bottom: 8px; }
 .info-lead { font-size: 0.95rem; color: var(--ink-soft); line-height: 1.6; max-width: 58ch; }
 .info-section { margin-top: 26px; }
 .info-section h2 { font-size: 1.05rem; margin-bottom: 8px; }

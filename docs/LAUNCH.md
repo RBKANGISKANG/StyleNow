@@ -106,6 +106,16 @@ Both need hardware, contracts and certification (Germany: TSE under the KassenSi
 
 Entries made earlier stay stored and come back when the switch is turned on. Ask a tax adviser before turning it on. Salons in other countries are not affected.
 
+## Terms for salons (draft)
+
+`/partner-terms` (Partner Terms) and `/dpa` (data processing agreement, AVV) are linked from the sign-up form and the footer; the accepted version is stored with each application. Both are **drafts**. Before real salons sign up:
+
+- have a lawyer check both, above all sections 10 (no-show fees), 11 (unused gift cards), 16-18 and the AVV;
+- put the real company into `/imprint` and name the hosting provider in `/dpa`;
+- sign the data processing contracts with the hosting provider, Stripe, Resend and Twilio.
+
+The terms state what the software does. When a money rule changes, change the text and raise `PARTNER_TERMS_VERSION` in `apps/web/src/lib/legal.ts`.
+
 ## Commission rule (built in)
 
 - First 6 months on the platform: no commission (plus 1 month for every business a salon brings in, and 1 welcome month for the newcomer).

@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Προς το παρόν δεν πωλούνται: αυτές οι κάρτες δεν μπορούν ακόμη να πληρωθούν online. Όσες έχουν ήδη πωληθεί παραμένουν σε ισχύ.","","",""
 "pm_own_till","For the salon’s own till","Για την ταμειακή μηχανή του καταστήματος","","",""
 "zb_online","Paid online","Πληρώθηκε online","","",""
+"ft_partner_terms","Partner Terms (salons)","Όροι συνεργατών (καταστήματα)","","",""
+"ft_dpa","Data processing agreement (AVV)","Σύμβαση επεξεργασίας δεδομένων (AVV)","","",""

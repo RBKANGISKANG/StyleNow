@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Praegu ei müüda: neid kaarte ei saa veel veebis maksta. Juba müüdud kaardid kehtivad edasi.","","",""
 "pm_own_till","For the salon’s own till","Salongi enda kassasse","","",""
 "zb_online","Paid online","Makstud veebis","","",""
+"ft_partner_terms","Partner Terms (salons)","Partneritingimused (salongid)","","",""
+"ft_dpa","Data processing agreement (AVV)","Andmetöötlusleping (AVV)","","",""

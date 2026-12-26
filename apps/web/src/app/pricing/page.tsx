@@ -38,7 +38,7 @@ const C = {
       },
       {
         heading: 'Deposits and cancellation',
-        body: 'Deposits, free-cancellation windows and late fees are each salon’s own policy, shown before you pay and frozen into your booking — a later policy change can’t touch it. Cancel inside the free window: full refund, automatically. Cancel late or no-show: the salon may keep the stated fee, the rest is refunded. If the salon cancels on you, you always get everything back.',
+        body: 'Deposits, free-cancellation windows and late fees are each salon’s own policy, shown before you pay and frozen into your booking — a later policy change can’t touch it. Cancel inside the free window: full refund, automatically. Cancel late or no-show: the stated fee is charged, the rest is refunded. If the salon cancels on you, you always get everything back.',
       },
       {
         heading: 'Vouchers, gift cards and points',
@@ -73,7 +73,7 @@ const C = {
       },
       {
         heading: 'Anzahlung und Stornierung',
-        body: 'Anzahlungen, kostenlose Stornofristen und Gebühren sind die Regeln des jeweiligen Salons — vor der Zahlung sichtbar und in deiner Buchung eingefroren; eine spätere Regeländerung kann sie nicht mehr ändern. Rechtzeitig storniert: volle Erstattung, automatisch. Zu spät oder nicht erschienen: der Salon darf die ausgewiesene Gebühr behalten, der Rest wird erstattet. Sagt der Salon ab, bekommst du immer alles zurück.',
+        body: 'Anzahlungen, kostenlose Stornofristen und Gebühren sind die Regeln des jeweiligen Salons — vor der Zahlung sichtbar und in deiner Buchung eingefroren; eine spätere Regeländerung kann sie nicht mehr ändern. Rechtzeitig storniert: volle Erstattung, automatisch. Zu spät storniert oder nicht erschienen: die ausgewiesene Gebühr fällt an, der Rest wird erstattet. Sagt der Salon ab, bekommst du immer alles zurück.',
       },
       {
         heading: 'Gutscheine, Geschenkkarten und Punkte',

@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Jelenleg nem kaphatók: ezeket a kártyákat még nem lehet online kifizetni. A már eladott kártyák érvényesek maradnak.","","",""
 "pm_own_till","For the salon’s own till","A szalon saját pénztárgépébe","","",""
 "zb_online","Paid online","Online fizetve","","",""
+"ft_partner_terms","Partner Terms (salons)","Partneri feltételek (szalonok)","","",""
+"ft_dpa","Data processing agreement (AVV)","Adatfeldolgozási szerződés (AVV)","","",""

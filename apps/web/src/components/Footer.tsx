@@ -44,6 +44,8 @@ const GROUPS = [
       { href: '/imprint', key: 'ft_imprint' },
       { href: '/privacy', key: 'ft_privacy' },
       { href: '/terms', key: 'ft_terms' },
+      { href: '/partner-terms', key: 'ft_partner_terms' },
+      { href: '/dpa', key: 'ft_dpa' },
     ],
   },
 ] as const;

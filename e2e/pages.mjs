@@ -4,7 +4,7 @@
 // Then what search engines see: robots.txt, the sitemap, title and structured data.
 import { SHOP, OWNER, BASE, book, browser, call, check, finish, own, pageAs, stamp } from './lib.mjs';
 
-const ROUTES = ['/', '/deals', '/favourites', '/account', '/partner', '/contact', '/terms', '/privacy', '/imprint', '/about', '/pricing', '/help', '/bookings', '/messages', '/shops/fadehouse-barbers', '/shops/fadehouse-barbers/book', '/shops/chroma-studio-mitte', '/dashboard', '/dashboard/revenue', '/dashboard/team', '/dashboard/services', '/dashboard/customers', '/dashboard/shop', '/admin', '/admin/growth'];
+const ROUTES = ['/', '/deals', '/favourites', '/account', '/partner', '/contact', '/terms', '/partner-terms', '/dpa', '/privacy', '/imprint', '/about', '/pricing', '/help', '/bookings', '/messages', '/shops/fadehouse-barbers', '/shops/fadehouse-barbers/book', '/shops/chroma-studio-mitte', '/dashboard', '/dashboard/revenue', '/dashboard/team', '/dashboard/services', '/dashboard/customers', '/dashboard/shop', '/admin', '/admin/growth'];
 const SETUPS = [
   { name: 'desktop/en', viewport: { width: 1280, height: 900 }, locale: 'en-GB', lang: 'en-GB', phone: false },
   { name: 'phone/de', viewport: { width: 390, height: 844 }, locale: 'de-DE', lang: 'de', phone: true },

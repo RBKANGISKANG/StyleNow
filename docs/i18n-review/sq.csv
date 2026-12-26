@@ -360,3 +360,5 @@
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Për momentin nuk shiten: këto karta ende nuk mund të paguhen online. Kartat e shitura tashmë mbeten të vlefshme.","","",""
 "pm_own_till","For the salon’s own till","Për arkën e sallonit","","",""
 "zb_online","Paid online","Paguar online","","",""
+"ft_partner_terms","Partner Terms (salons)","Kushtet për partnerët (sallone)","","",""
+"ft_dpa","Data processing agreement (AVV)","Marrëveshja e përpunimit të të dhënave (AVV)","","",""

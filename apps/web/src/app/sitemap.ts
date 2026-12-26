@@ -18,6 +18,8 @@ const PAGES: Array<{ path: string; priority: number; changeFrequency: 'daily' | 
   { path: '/imprint', priority: 0.2, changeFrequency: 'yearly' },
   { path: '/privacy', priority: 0.2, changeFrequency: 'yearly' },
   { path: '/terms', priority: 0.2, changeFrequency: 'yearly' },
+  { path: '/partner-terms', priority: 0.2, changeFrequency: 'yearly' },
+  { path: '/dpa', priority: 0.2, changeFrequency: 'yearly' },
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
