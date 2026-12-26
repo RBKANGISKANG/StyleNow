@@ -4,7 +4,7 @@
  *  - static assets (_next/static, icons): cache-first — they are content-hashed
  *  - navigations: network-first with cached fallback, so a cold start on the
  *    U-Bahn still renders the last-seen shell
- *  - Supabase and other cross-origin calls are never intercepted; booking
+ *  - cross-origin calls are never intercepted; booking
  *    creation must stay online-only (a slot held offline is a slot sold twice)
  */
 const CACHE = 'stylenow-v1';

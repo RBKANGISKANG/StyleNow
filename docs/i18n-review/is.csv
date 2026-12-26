@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Afsláttarkóði","","",""
 "acc_signin","Sign in","Skrá inn","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Ég samþykki notkunarskilmálana og persónuverndarstefnuna (nauðsynlegt)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Sýnisinnskráning — raunverulegt OAuth virkjast þegar veitandinn er virkjaður í Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Sýnisinnskráning — enginn raunverulegur aðgangur er notaður; allt helst á þessu tæki.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Næstum komið — staðfestu hlekkinn sem við sendum þér í tölvupósti og skráðu þig svo inn.","","",""
 "acc_consents","Privacy & consents","Persónuvernd og samþykki","","",""
 "acc_export","Download my data (JSON)","Sækja gögnin mín (JSON)","","",""

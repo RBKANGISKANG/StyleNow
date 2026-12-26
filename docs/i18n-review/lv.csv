@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kupona kods","","",""
 "acc_signin","Sign in","Pieteikties","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Piekrītu pakalpojumu sniegšanas noteikumiem un privātuma politikai (obligāti)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demonstrācijas sesija — īstais OAuth tiks aktivizēts, kad pakalpojumu sniedzējs būs ieslēgts Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demonstrācijas sesija — īsts konts netiek izmantots; viss paliek šajā ierīcē.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Gandrīz gatavs — apstiprini saiti, ko tikko nosūtījām uz tavu e-pastu, un tad piesakies.","","",""
 "acc_consents","Privacy & consents","Privātums un piekrišanas","","",""
 "acc_export","Download my data (JSON)","Lejupielādēt manus datus (JSON)","","",""

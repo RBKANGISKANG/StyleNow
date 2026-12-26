@@ -52,20 +52,20 @@ Miss one and the feature half-works in a way tests won't catch. In order:
      dropped by JSON and `applyShopConfig` then reads it as "no change" — a
      cancelled promotion comes back from the dead on a tablet that still holds
      the old value.
-   - **Clamp on apply.** A synced document is untrusted input; validate it the
+   - **Clamp on apply.** A restored backup is untrusted input; validate it the
      same way the owner's own setter does.
-4. **API wrapper** in `apps/web/src/lib/api.ts` — and check all three
-   transports. `backendMode()` is `'server'` by default when Supabase is
-   unconfigured, so a wrapper that only calls the local store is **inert in
-   the default deployment**:
+4. **API wrapper** in `apps/web/src/lib/api.ts` — and check both
+   transports. `backendMode()` is `'server'` by default, so a wrapper that
+   only calls the local store is **inert in the default deployment**:
    ```ts
    if (backendMode() === 'server') { /* fetch an /api route */ }
-   await localWrite(); store.doThing(); syncConfig(shopId);   // local
-   if (backendMode() === 'supabase') await sb.pushBooking(b); // booking data
+   store.doThing();                                  // local (the browser demo)
    ```
-   Rule of thumb: data the *shop* owns syncs with `syncConfig`; data on a
-   *booking* needs `sb.pushBooking`. Anything that must reach the pricing
-   engine or another device needs a real `/api` route.
+   Rule of thumb: every feature needs a real `/api` route; the local branch
+   only keeps the static demo walkable. The browser never talks to the
+   database — there is no third transport, and the shop's configuration
+   document holds personal data, so never sync it through anything a visitor
+   can read.
 5. **i18n** — `apps/web/src/lib/i18n.tsx` has one EN object and one DE object
    that must carry identical keys; `MsgKey` is derived from EN, so a missing
    key is a compile error (that safety net is deliberate — let it work for

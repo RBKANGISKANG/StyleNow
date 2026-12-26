@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kodiċi tal-vawċer","","",""
 "acc_signin","Sign in","Idħol","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Naċċetta t-Termini tas-Servizz u l-Politika tal-Privatezza (obbligatorju)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Sessjoni demo — OAuth reali jiġi attivat ladarba l-fornitur jiġi attivat f'Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Sessjoni demo — ma jintuża l-ebda kont reali; kollox jibqa’ fuq dan l-apparat.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Kważi hemm — ikkonferma l-link li kemm kemm bgħatnielek bl-email, imbagħad idħol.","","",""
 "acc_consents","Privacy & consents","Privatezza u kunsensi","","",""
 "acc_export","Download my data (JSON)","Niżżel id-data tiegħi (JSON)","","",""

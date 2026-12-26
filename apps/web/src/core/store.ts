@@ -701,8 +701,7 @@ const state: State =
 
 // ---------------------------------------------------------------------------
 // persistence — in the browser (static/local mode) state survives reloads via
-// localStorage; in supabase mode the same state is hydrated from Postgres and
-// localStorage is left alone.
+// localStorage; on the server it goes to the attached sink (see below).
 // ---------------------------------------------------------------------------
 
 const IS_BROWSER = typeof window !== 'undefined';
@@ -1218,17 +1217,17 @@ export function seedDemoIfEmpty(): void {
   persist();
 }
 
-/** Replace live state from an external source of truth (Supabase sync). */
 // ---------------------------------------------------------------------------
-// shop configuration as a syncable document
+// shop configuration as one document
 //
-// Bookings are transactional and keep their real relational model in Postgres,
-// guarded by the EXCLUDE constraint. Everything a shop *configures* — its team,
-// branches, roster absences, closing days, own services and rules, customer
-// notes — is a document that only that shop's operator edits. Syncing those as
-// one JSON document per shop is honest about what they are, and it is what
-// makes the back office work on more than one device: without it, a salon that
-// adds a stylist on the desktop still sees the old team on the tablet.
+// Everything a shop *configures* — its team, branches, roster absences,
+// closing days, own services and rules, customer notes, message threads — cut
+// out of the global state as one JSON document per shop. It is what the
+// owner's backup download contains and what a restore merges back in.
+//
+// It holds personal data (customer notes, messages). It is handed only to the
+// shop's own operator: the backup route checks the owner on the server. It
+// must never be published or synced through a channel the public can read.
 // ---------------------------------------------------------------------------
 
 export interface ShopConfig {
@@ -1346,9 +1345,9 @@ export function exportShopConfig(shopId: string): ShopConfig {
 }
 
 /**
- * Merge a synced document back in, replacing only this shop's slice. Another
- * shop's configuration in the same maps is left alone, so two salons syncing
- * against the same project never overwrite each other.
+ * Merge a shop's configuration document (a restored backup) back in,
+ * replacing only this shop's slice. Another shop's configuration in the same
+ * maps is left alone. The document is untrusted input: values are clamped.
  */
 export function applyShopConfig(shopId: string, doc: ShopConfig): void {
   const staffIds = staffIdsOf(shopId);
@@ -1508,31 +1507,14 @@ export function applyShopConfig(shopId: string, doc: ShopConfig): void {
 }
 
 /**
- * Restore from a downloaded backup file. Same merge as a sync document —
- * only this shop's slice is touched — but the result is written to disk,
- * which the sync path leaves to its own caller.
+ * Restore from a downloaded backup file. Only this shop's slice is touched,
+ * and the result is saved.
  */
 export function restoreShopConfig(shopId: string, doc: ShopConfig): void {
   if (!shopById(shopId)) throw new Error('shop_not_found');
   if (!doc || typeof doc !== 'object') throw new Error('bad_backup');
   applyShopConfig(shopId, doc);
   persist();
-}
-
-export function applyExternalState(snapshot: {
-  bookings: Booking[];
-  ruleDisabled: string[];
-  serviceOverrides: Array<[string, Partial<SeedService>]>;
-  shopLogos?: Array<[string, string]>;
-  customCategories?: Array<[string, string]>;
-}): void {
-  state.bookings = new Map(snapshot.bookings.map((b) => [b.id, b]));
-  state.ruleDisabled = new Set(snapshot.ruleDisabled);
-  state.serviceOverrides = new Map(snapshot.serviceOverrides);
-  if (snapshot.shopLogos) state.shopLogos = new Map(snapshot.shopLogos);
-  if (snapshot.customCategories) state.customCategories = new Map(snapshot.customCategories);
-  stateVersion += 1;
-  state.seq = Math.max(state.seq, state.bookings.size + 1);
 }
 
 // --- shop ownership: a dashboard only ever shows the operator's own shops ---
@@ -1683,7 +1665,7 @@ export function serviceOverrideEntries(): Array<[string, Partial<SeedService>]> 
   return [...state.serviceOverrides.entries()];
 }
 
-/** Roll a locally created booking back (Supabase race lost). */
+/** Roll back a booking that was created as part of a group and must not stand alone. */
 export function deleteBooking(id: string): void {
   state.bookings.delete(id);
   persist();
@@ -4954,7 +4936,7 @@ export function loyaltyBalance(deviceId: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// reviews & tips (stored on the booking → sync through Supabase for free)
+// reviews & tips (stored on the booking)
 // ---------------------------------------------------------------------------
 
 export function setReview(bookingId: string, rating: number, text: string, tags?: ReviewTag[]): Booking {

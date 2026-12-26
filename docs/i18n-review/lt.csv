@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kupono kodas","","",""
 "acc_signin","Sign in","Prisijungti","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Sutinku su Naudojimo sąlygomis ir Privatumo politika (privaloma)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demo sesija – tikras OAuth įsijungs, kai tiekėjas bus įjungtas Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demo sesija – tikra paskyra nenaudojama; viskas lieka šiame įrenginyje.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Beveik baigta – patvirtink ką tik atsiųstą nuorodą el. paštu ir prisijunk.","","",""
 "acc_consents","Privacy & consents","Privatumas ir sutikimai","","",""
 "acc_export","Download my data (JSON)","Atsisiųsti mano duomenis (JSON)","","",""

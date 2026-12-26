@@ -1,15 +1,11 @@
 'use client';
 /**
- * Backend dispatcher. One call surface, three transports:
+ * Backend dispatcher. One call surface, two transports:
  *
  *  - 'server'   (default `next dev`/`next start`): fetches the Next.js API
  *               routes, which run the store server-side.
  *  - 'local'    (static export, e.g. GitHub Pages): the same store runs in the
- *               browser; bookings persist in localStorage.
- *  - 'supabase' (NEXT_PUBLIC_SUPABASE_URL + _ANON_KEY set): Postgres on
- *               Supabase is the source of truth — bookings are written through
- *               RPCs guarded by a real EXCLUDE constraint, then mirrored into
- *               the local engine for slot projection and pricing.
+ *               browser; bookings persist in localStorage. A demo.
  */
 import { useEffect, useRef } from 'react';
 import * as store from '@/core/store';
@@ -51,9 +47,8 @@ import type {
 } from '@/core/store';
 import { todayIso } from '@/core/time';
 import { deviceId, newIdempotencyKey } from '@/lib/device';
-import * as sb from '@/lib/supabase-backend';
 
-type Mode = 'server' | 'local' | 'supabase';
+type Mode = 'server' | 'local';
 
 /** JSON request to this deployment's own /api (server mode). */
 function post(url: string, body: unknown, method = 'POST'): Promise<Response> {
@@ -79,96 +74,22 @@ async function okJson(res: Response): Promise<any> {
   return body;
 }
 
-export function backendMode(): Mode {
-  // An explicit choice always wins. The Supabase config is checked in so that
-  // a zero-setup deploy just works, which used to mean there was no way to say
-  // "no, run against this deployment's own /api" — and Stripe only works
-  // there, because only the server process holds the secret key and the
-  // pricing engine at the same time.
-  //
-  // The default is this deployment's own server: real logins, salon-only
-  // routes checked on the server, payments. Static builds (GitHub Pages, the
-  // Android app) say NEXT_PUBLIC_BACKEND=local; Supabase-direct must be asked
-  // for explicitly, because there the browser talks to the database itself.
-  const want = process.env.NEXT_PUBLIC_BACKEND;
-  if (want === 'local') return 'local';
-  if (want === 'supabase') {
-    if (sb.isConfigured()) return 'supabase';
-    // Supabase dropped out mid-session: every post-ready() fallback has already
-    // written to the browser store, so the rest of the session must read and
-    // confirm there too — /api has never seen those bookings.
-    if (sb.fellBack()) return 'local';
-  }
-  return 'server';
-}
-
-async function ready(): Promise<void> {
-  if (backendMode() !== 'supabase') return;
-  try {
-    await sb.ensureSynced();
-  } catch (e) {
-    // Project unreachable or schema missing — degrade to local storage.
-    sb.markUnavailable(e);
-  }
-}
-
 /**
- * Reads must never sit behind a slow first sync. A cold Supabase round trip can
- * take seconds (or its full timeout when the project is unreachable), which
- * would leave the feed blank that whole time. So reads wait only briefly: if
- * the sync has not landed, they answer from the local mirror and the next read
- * picks up the synced data.
- */
-const READ_SYNC_BUDGET_MS = 1500;
-
-async function readyForRead(): Promise<void> {
-  if (backendMode() !== 'supabase') return;
-  await Promise.race([
-    ready(),
-    new Promise<void>((resolve) => setTimeout(resolve, READ_SYNC_BUDGET_MS)),
-  ]);
-}
-
-/**
- * Writes that touch a structure the sync *does* replace (anything living on
- * `state.bookings`) still wait for it — but not forever. An unreachable project
- * used to freeze the first click of a session for the whole connection timeout
- * with no feedback at all, which reads as a dead button.
+ * Which backend this build talks to. Two modes, nothing else:
  *
- * Booking writes are deliberately NOT on this path: when Supabase is configured
- * the seat contract lives there, so they must actually reach it.
+ *  - 'server' (the default): this deployment's own /api — real logins,
+ *    salon-only routes checked on the server, payments, Postgres. The only
+ *    mode that may hold real customer data.
+ *  - 'local' (NEXT_PUBLIC_BACKEND=local; the static builds for GitHub Pages
+ *    and the Android app): a demo — the engine runs in this browser and
+ *    nothing leaves the device.
+ *
+ * There used to be a third mode in which the browser talked to the database
+ * directly. It was removed: a public key in the browser cannot protect
+ * customer data. Any other value of NEXT_PUBLIC_BACKEND means the server.
  */
-const WRITE_SYNC_BUDGET_MS = 4000;
-
-async function readyForWrite(): Promise<void> {
-  if (backendMode() !== 'supabase') return;
-  await Promise.race([
-    ready(),
-    new Promise<void>((resolve) => setTimeout(resolve, WRITE_SYNC_BUDGET_MS)),
-  ]);
-}
-
-/**
- * Roster, staff, locations, closures, services, the customer's private note —
- * none of these live in Supabase, and `applyExternalState` only ever replaces
- * bookings, rule state, service overrides, logos and categories. So a write to
- * one of them cannot be clobbered by a late sync, and there is nothing to wait
- * for: it applies now. That is the difference between a button that responds
- * and one that seems broken while a dead connection times out.
- */
-async function localWrite(): Promise<void> {
-  // Kept async so callers read the same either way, and so the sync can be
-  // reinstated here alone if any of these ever move server-side.
-}
-
-/**
- * After a configuration write, push that shop's document so the change reaches
- * the salon's other devices. Not awaited by the caller: the local mirror is
- * already correct, so a slow or failed push costs a sync, never the edit.
- */
-function syncConfig(shopId: string): void {
-  if (backendMode() !== 'supabase') return;
-  void sb.pushShopConfig(shopId);
+export function backendMode(): Mode {
+  return process.env.NEXT_PUBLIC_BACKEND === 'local' ? 'local' : 'server';
 }
 
 // ---- discovery -----------------------------------------------------------
@@ -182,7 +103,6 @@ export async function apiMatch(query: FeedQuery): Promise<FeedCard[]> {
     });
     return (await res.json()).shops;
   }
-  await readyForRead();
   return store.feed(query);
 }
 
@@ -202,7 +122,6 @@ export async function apiAvailability(
     const res = await fetch(`/api/availability?${params}`);
     return (await res.json()).slots ?? [];
   }
-  await readyForRead();
   return store.availability(shopId, serviceIds, date, deviceId(), staffId, { backfill }).slots;
 }
 
@@ -219,7 +138,6 @@ export async function apiShopHours(shopId: string): Promise<ShopHours | null> {
     const res = await fetch(`/api/shops/${shopId}/hours`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   const today = todayIso();
   return {
     days: store.openingHours(shopId),
@@ -235,7 +153,6 @@ export async function apiNextOpenings(shopId: string, serviceIds: string[], limi
     const res = await fetch(`/api/shops/${shopId}/openings?${params}`);
     return res.ok ? (await res.json()).openings : [];
   }
-  await readyForRead();
   return store.nextOpenings(shopId, serviceIds, deviceId(), { limit });
 }
 
@@ -249,7 +166,6 @@ export async function apiPrimeWindows(shopId: string, iso: string): Promise<{ st
     const res = await fetch(`/api/shops/${shopId}/hours?prime=${iso}`);
     return res.ok ? ((await res.json()).primeWindows ?? []) : [];
   }
-  await readyForRead();
   return store.primeWindowsFor(shopId, iso);
 }
 
@@ -272,11 +188,9 @@ export async function apiHold(input: Omit<HoldInput, 'idempotencyKey' | 'deviceI
     if (!res.ok) return { ok: false, code: 'error' };
     return { ok: true, hold: await res.json() };
   }
-  await ready();
-  const liveMode = backendMode();
   const full: HoldInput = { ...input, deviceId: deviceId(), idempotencyKey: newIdempotencyKey() };
   try {
-    const hold = liveMode === 'supabase' ? await sb.createHold(full) : store.createHold(full);
+    const hold = store.createHold(full);
     return { ok: true, hold };
   } catch (e) {
     if (e instanceof store.SlotTaken) return { ok: false, code: 'slot_taken', alternatives: e.alternatives };
@@ -311,11 +225,10 @@ export async function apiDuoHold(
     const pair = await res.json();
     return { ok: true, first: pair.first, second: pair.second };
   }
-  await ready();
   const full: HoldInput = { ...input, deviceId: deviceId(), idempotencyKey: newIdempotencyKey() };
   try {
     const pair =
-      backendMode() === 'supabase' ? await sb.createDuoHold(full, friendName) : store.createDuoHold(full, friendName);
+      store.createDuoHold(full, friendName);
     return { ok: true, ...pair };
   } catch (e) {
     if (e instanceof store.SlotTaken) return { ok: false, code: 'slot_taken', alternatives: e.alternatives };
@@ -345,17 +258,13 @@ export async function apiConfirm(
     if (!res.ok) return { ok: false, code: 'error' };
     return { ok: true, reference: (await res.json()).reference };
   }
-  await ready();
   try {
     const own = card ? store.getBooking(bookingId) : undefined;
     if (card && own) {
       const terms = store.guaranteeText(card.lang, store.shopById(own.shopId)?.name ?? 'StyleNow', store.guaranteeOf(bookingId) ?? store.guaranteeFees(own));
       store.recordCardOnFile(bookingId, { label: card.label, consentText: terms });
     }
-    const b =
-      backendMode() === 'supabase'
-        ? await sb.confirmBooking(bookingId, payment)
-        : store.confirmBooking(bookingId, payment);
+    const b = store.confirmBooking(bookingId, payment);
     return { ok: true, reference: b.reference };
   } catch (e) {
     if (e instanceof store.HoldExpired) return { ok: false, code: 'hold_expired' };
@@ -394,14 +303,10 @@ export async function apiCancel(
     });
     return res.ok ? await res.json() : null;
   }
-  await ready();
   try {
-    const r =
-      backendMode() === 'supabase'
-        ? await sb.cancelBooking(bookingId, { preview, by: 'customer', reason })
-        : store.cancelBooking(bookingId, { preview, by: 'customer', reason });
+    const r = store.cancelBooking(bookingId, { preview, by: 'customer', reason });
     const cardLabel = store.getBooking(bookingId)?.cardOnFile?.label ?? null;
-    const feeCharge = preview || backendMode() === 'supabase' ? null : settleDemoFee(bookingId);
+    const feeCharge = preview ? null : settleDemoFee(bookingId);
     return { feeCents: r.feeCents, refundCents: r.refundCents, reason: r.reason, cardLabel, feeCharge };
   } catch {
     return null;
@@ -414,7 +319,6 @@ export async function apiMyBookings(): Promise<BookingView[]> {
     if (!res?.ok) return [];
     return ((await res.json().catch(() => ({}))).bookings as BookingView[] | undefined) ?? [];
   }
-  await readyForRead();
   return store.bookingsForDeviceView(deviceId());
 }
 
@@ -427,7 +331,6 @@ export async function apiOverview(shopId: string, date: string): Promise<Overvie
     const res = await fetch(`/api/shop/${shopId}/overview?date=${date}`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   try {
     return store.dashboardOverview(shopId, date);
   } catch {
@@ -443,7 +346,7 @@ export async function apiSetStatus(
 ): Promise<void> {
   const mode = backendMode();
   if (mode === 'server') {
-    // Same contract as the local/supabase branches: a refusal throws.
+    // Same contract as the local branch: a refusal throws.
     const res = await fetch(`/api/shop/${shopId}/bookings/${bookingId}/status`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -452,12 +355,8 @@ export async function apiSetStatus(
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'status_failed');
     return;
   }
-  await ready();
-  if (backendMode() === 'supabase') await sb.setBookingStatus(shopId, bookingId, status, settledBy);
-  else {
-    store.setBookingStatus(shopId, bookingId, status, settledBy);
-    settleDemoFee(bookingId);
-  }
+  store.setBookingStatus(shopId, bookingId, status, settledBy);
+  settleDemoFee(bookingId);
 }
 
 /** A guarantee fee the bank declined can be tried again; any fee can be given back. Owner only. */
@@ -472,7 +371,6 @@ export async function apiFeeAction(shopId: string, bookingId: string, action: 'r
     if (!res.ok) throw new Error(data.error ?? 'fee_failed');
     return data.feeCharge ?? null;
   }
-  await localWrite();
   if (action === 'waive') {
     store.waiveFee(shopId, bookingId);
     store.forgetCard(bookingId);
@@ -493,7 +391,6 @@ export async function apiFollowUps(shopId: string): Promise<ShopFollowUps | null
     const res = await fetch(`/api/shop/${shopId}/policies/owner`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return { cardHold: store.cardHoldOf(shopId), autoMessages: store.autoMessagesOf(shopId), policy: store.shopById(shopId)?.policy ?? null };
 }
 
@@ -503,10 +400,8 @@ export async function apiSetFollowUps(shopId: string, patch: { cardHold?: boolea
     if (!res.ok) throw new Error('save_failed');
     return;
   }
-  await localWrite();
   if (patch.cardHold !== undefined) store.setCardHold(shopId, patch.cardHold);
   if (patch.autoMessages) store.setAutoMessages(shopId, patch.autoMessages);
-  syncConfig(shopId);
 }
 
 /**
@@ -527,7 +422,6 @@ export async function apiPayAtSalon(shopId: string): Promise<boolean> {
     const res = await fetch(`/api/shop/${shopId}/policies`);
     return res.ok ? (await res.json()).payAtSalon : true;
   }
-  await readyForRead();
   return store.payAtSalonOf(shopId);
 }
 
@@ -540,17 +434,15 @@ export async function apiSetPayAtSalon(shopId: string, on: boolean): Promise<voi
     });
     return;
   }
-  await localWrite();
   store.setPayAtSalon(shopId, on);
-  syncConfig(shopId);
 }
 
 /**
  * Is there a real processor behind this deployment?
  *
- * Only the server mode can hold a secret key, so the static export and the
- * Supabase mode always answer no and keep the demo checkout — which is the
- * honest answer, not a degradation: nothing there can take a real payment.
+ * Only the server mode can hold a secret key, so the static export always
+ * answers no and keeps the demo checkout — which is the honest answer, not a
+ * degradation: nothing there can take a real payment.
  */
 export async function apiStripeConfig(): Promise<{ enabled: boolean; publishableKey: string }> {
   const off = { enabled: false, publishableKey: '' };
@@ -577,9 +469,7 @@ export async function apiPatchService(
     });
     return;
   }
-  await ready();
-  if (backendMode() === 'supabase') await sb.patchService(shopId, serviceId, patch);
-  else store.patchService(shopId, serviceId, patch);
+  store.patchService(shopId, serviceId, patch);
 }
 
 export async function apiToggleRule(shopId: string, ruleId: string): Promise<void> {
@@ -588,9 +478,7 @@ export async function apiToggleRule(shopId: string, ruleId: string): Promise<voi
     await fetch(`/api/shop/${shopId}/pricing-rules/${ruleId}`, { method: 'PATCH' });
     return;
   }
-  await ready();
-  if (backendMode() === 'supabase') await sb.toggleRule(shopId, ruleId);
-  else store.toggleRule(shopId, ruleId);
+  store.toggleRule(shopId, ruleId);
 }
 
 // ---- reviews, tips, loyalty, waitlist -------------------------------------
@@ -600,7 +488,6 @@ export async function apiShopReviews(shopId: string): Promise<UserReview[]> {
     const res = await fetch(`/api/shops/${shopId}/reviews`);
     return res.ok ? (await res.json()).reviews : [];
   }
-  await readyForRead();
   return store.userReviewsForShop(shopId);
 }
 
@@ -619,10 +506,8 @@ export async function apiSetReview(
     });
     return res.ok;
   }
-  await ready();
   try {
-    if (backendMode() === 'supabase') await sb.setReview(bookingId, rating, text, tags);
-    else store.setReview(bookingId, rating, text, tags);
+    store.setReview(bookingId, rating, text, tags);
     return true;
   } catch {
     return false;
@@ -639,10 +524,8 @@ export async function apiSetTip(bookingId: string, tipCents: number): Promise<bo
     });
     return res.ok;
   }
-  await ready();
   try {
-    if (backendMode() === 'supabase') await sb.setTip(bookingId, tipCents);
-    else store.setTip(bookingId, tipCents);
+    store.setTip(bookingId, tipCents);
     return true;
   } catch {
     return false;
@@ -654,7 +537,6 @@ export async function apiLoyaltyBalance(): Promise<number> {
     const res = await fetch(`/api/me/loyalty?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).points : 0;
   }
-  await readyForRead();
   return store.loyaltyBalance(deviceId());
 }
 
@@ -667,7 +549,6 @@ export async function apiWaitlistJoin(shopId: string, serviceIds: string[], isoD
     });
     return;
   }
-  await localWrite();
   store.joinWaitlist(deviceId(), shopId, serviceIds, isoDate);
 }
 
@@ -676,7 +557,6 @@ export async function apiWaitlistLeave(id: string): Promise<void> {
     await fetch(`/api/waitlist/${id}?deviceId=${encodeURIComponent(deviceId())}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.leaveWaitlist(id);
 }
 
@@ -685,7 +565,6 @@ export async function apiMyWaitlist(): Promise<WaitlistView[]> {
     const res = await fetch(`/api/waitlist?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).entries : [];
   }
-  await readyForRead();
   return store.waitlistForDevice(deviceId());
 }
 
@@ -707,15 +586,7 @@ export async function apiPartnerApply(data: Record<string, unknown>, payout?: { 
     const body = await res.json();
     return { ...body.application, shop: body.shop ?? null };
   }
-  await localWrite();
   const app = store.submitShopApplication(deviceId(), data);
-  if (backendMode() === 'supabase') {
-    try {
-      await sb.submitApplication(app.id, { ...data, deviceId: deviceId() });
-    } catch (e) {
-      console.warn('[stylenow] application stored locally only:', e);
-    }
-  }
   const live = app.shopId ? store.shopById(app.shopId) : undefined;
   return { ...app, shop: live ? { id: live.id, slug: live.slug } : null };
 }
@@ -725,7 +596,6 @@ export async function apiMyApplications(): Promise<ShopApplication[]> {
     const res = await fetch(`/api/partner/apply?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).applications : [];
   }
-  await readyForRead();
   return store.applicationsForDevice(deviceId());
 }
 
@@ -760,12 +630,8 @@ export async function apiShopCreateBooking(
     }
     return { ok: true, reference: (await res.json()).reference };
   }
-  await ready();
   try {
-    const b =
-      backendMode() === 'supabase'
-        ? await sb.createShopBooking(shopId, serviceIds, staffId, startsAt, guestName)
-        : store.createShopBooking(shopId, serviceIds, staffId, startsAt, guestName, contact);
+    const b = store.createShopBooking(shopId, serviceIds, staffId, startsAt, guestName, contact);
     return { ok: true, reference: b.reference };
   } catch (e) {
     if (e instanceof store.SlotTaken) return { ok: false, code: 'slot_taken', alternatives: e.alternatives };
@@ -791,10 +657,8 @@ export async function apiRescheduleBooking(
     if (!res.ok) return { ok: false, code: 'error' };
     return { ok: true, reference: bookingId };
   }
-  await ready();
   try {
-    if (backendMode() === 'supabase') await sb.rescheduleBooking(shopId, bookingId, startsAt, staffId);
-    else store.rescheduleBooking(shopId, bookingId, startsAt, staffId);
+    store.rescheduleBooking(shopId, bookingId, startsAt, staffId);
     return { ok: true, reference: bookingId };
   } catch (e) {
     if (e instanceof store.SlotTaken) return { ok: false, code: 'slot_taken', alternatives: e.alternatives };
@@ -831,13 +695,8 @@ export async function apiMoveMyBooking(
     announceMessages();
     return { ok: true, reference: bookingId };
   }
-  await ready();
   try {
-    if (backendMode() === 'supabase') {
-      await sb.rescheduleBooking(shopId, bookingId, startsAt, null, { byDevice: deviceId() });
-    } else {
-      store.rescheduleBooking(shopId, bookingId, startsAt, null, { byDevice: deviceId() });
-    }
+    store.rescheduleBooking(shopId, bookingId, startsAt, null, { byDevice: deviceId() });
     announceMessages();
     return { ok: true, reference: bookingId };
   } catch (e) {
@@ -867,12 +726,9 @@ export async function apiBookSeries(
     announceMessages();
     return { ok: true, booked: d.booked, skippedDates: d.skippedDates ?? [] };
   }
-  await ready();
   try {
     // Series members go through the engine's own hold-and-confirm path, so the
-    // no-double-booking contract holds locally and in server mode. Supabase
-    // mode books against the synced mirror; wiring each member through the
-    // seat RPC is the one piece a real launch still owes this feature.
+    // no-double-booking contract holds locally and in server mode.
     const r = store.bookSeries(deviceId(), bookingId, everyWeeks, count);
     announceMessages();
     return { ok: true, booked: r.booked.length, skippedDates: r.skippedDates };
@@ -888,7 +744,6 @@ export async function apiShopLogo(shopId: string): Promise<string | null> {
     const res = await fetch(`/api/shop/${shopId}/logo`);
     return res.ok ? (await res.json()).logoUrl : null;
   }
-  await readyForRead();
   return store.getShopLogo(shopId);
 }
 
@@ -902,9 +757,7 @@ export async function apiSetShopLogo(shopId: string, dataUrl: string | null): Pr
     });
     return;
   }
-  await ready();
-  if (backendMode() === 'supabase') await sb.setShopLogo(shopId, dataUrl);
-  else store.setShopLogo(shopId, dataUrl);
+  store.setShopLogo(shopId, dataUrl);
 }
 
 // ---- shop photos ----------------------------------------------------------
@@ -914,7 +767,6 @@ export async function apiShopPhotos(shopId: string): Promise<ShopPhoto[]> {
     const res = await fetch(`/api/shop/${shopId}/photos`);
     return res.ok ? (await res.json()).photos : [];
   }
-  await readyForRead();
   return store.shopPhotos(shopId);
 }
 
@@ -935,10 +787,8 @@ export async function apiAddShopPhoto(
     const code = (await res.json().catch(() => ({}))).error;
     return { ok: false, code: code === 'photo_limit' ? 'photo_limit' : 'error' };
   }
-  await ready();
   try {
     store.addShopPhoto(shopId, dataUrl, caption);
-    syncConfig(shopId);
     return { ok: true };
   } catch (e) {
     // The one failure worth naming: the browser refused to keep the picture.
@@ -952,9 +802,7 @@ export async function apiRemoveShopPhoto(shopId: string, photoId: string): Promi
     await fetch(`/api/shop/${shopId}/photos?photoId=${encodeURIComponent(photoId)}`, { method: 'DELETE' });
     return;
   }
-  await ready();
   store.removeShopPhoto(shopId, photoId);
-  syncConfig(shopId);
 }
 
 export async function apiMakeShopCover(shopId: string, photoId: string): Promise<void> {
@@ -966,9 +814,7 @@ export async function apiMakeShopCover(shopId: string, photoId: string): Promise
     });
     return;
   }
-  await ready();
   store.makeShopCover(shopId, photoId);
-  syncConfig(shopId);
 }
 
 export async function apiCaptionShopPhoto(shopId: string, photoId: string, caption: string): Promise<void> {
@@ -980,9 +826,7 @@ export async function apiCaptionShopPhoto(shopId: string, photoId: string, capti
     });
     return;
   }
-  await ready();
   store.captionShopPhoto(shopId, photoId, caption);
-  syncConfig(shopId);
 }
 
 // ---- one stylist's week ----------------------------------------------------
@@ -992,7 +836,6 @@ export async function apiStaffWeek(shopId: string, staffId: string, fromIso: str
     const res = await fetch(`/api/shop/${shopId}/staff-week?staffId=${encodeURIComponent(staffId)}&from=${fromIso}`);
     return res.ok ? (await res.json()).days : [];
   }
-  await readyForRead();
   return store.staffWeek(shopId, staffId, fromIso);
 }
 
@@ -1039,7 +882,6 @@ export async function apiThread(shopId: string, customerKey: string): Promise<Me
     const res = await fetch(`/api/messages?shopId=${shopId}&customerKey=${encodeURIComponent(customerKey)}`);
     return res.ok ? (await res.json()).messages : [];
   }
-  await readyForRead();
   return store.messageThread(shopId, customerKey);
 }
 
@@ -1059,9 +901,7 @@ export async function apiSendMessage(
     announceMessages();
     return msg;
   }
-  await localWrite();
   const msg = store.sendMessage(shopId, customerKey, from, text);
-  syncConfig(shopId);
   announceMessages();
   return msg;
 }
@@ -1080,9 +920,7 @@ export async function apiMarkThreadRead(
     announceMessages();
     return;
   }
-  await localWrite();
   store.markThreadRead(shopId, customerKey, reader);
-  syncConfig(shopId);
   announceMessages();
 }
 
@@ -1091,7 +929,6 @@ export async function apiShopThreads(shopId: string): Promise<ThreadSummary[]> {
     const res = await fetch(`/api/messages/threads?shopId=${shopId}`);
     return res.ok ? (await res.json()).threads : [];
   }
-  await readyForRead();
   return store.shopThreads(shopId);
 }
 
@@ -1107,7 +944,6 @@ export async function apiShopUnread(shopId: string): Promise<number> {
     const res = await fetch(`/api/messages/threads?shopId=${shopId}&count=1`);
     return res.ok ? ((await res.json()).unread ?? 0) : 0;
   }
-  await readyForRead();
   return store.unreadForShop(shopId);
 }
 
@@ -1116,7 +952,6 @@ export async function apiMyUnread(): Promise<number> {
     const res = await fetch(`/api/messages/threads?deviceId=${encodeURIComponent(deviceId())}&count=1`);
     return res.ok ? ((await res.json()).unread ?? 0) : 0;
   }
-  await readyForRead();
   return store.unreadForDevice(deviceId());
 }
 
@@ -1126,7 +961,6 @@ export async function apiMyThreads(): Promise<ThreadSummary[]> {
     const res = await fetch(`/api/messages/threads?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).threads : [];
   }
-  await readyForRead();
   return store.threadsForDevice(deviceId());
 }
 
@@ -1137,7 +971,6 @@ export async function apiBillingProfile(shopId: string): Promise<BillingProfile>
     const res = await fetch(`/api/shop/${shopId}/billing`);
     if (res.ok) return (await res.json()).billing;
   } else {
-    await readyForRead();
   }
   return store.billingProfile(shopId);
 }
@@ -1151,9 +984,7 @@ export async function apiSetBillingProfile(shopId: string, profile: BillingProfi
     });
     return;
   }
-  await localWrite();
   store.setBillingProfile(shopId, profile);
-  syncConfig(shopId);
 }
 
 // ---- notifications --------------------------------------------------------
@@ -1176,7 +1007,6 @@ export async function apiMyNotices(ownerKey: string | null): Promise<AppNotice[]
     const res = await fetch(`/api/notices?${params}`);
     return res.ok ? (await res.json()).notices : [];
   }
-  await readyForRead();
   const own = store.noticesForDevice(deviceId());
   const shopIds = ownerKey ? store.shopsForOwner(ownerKey) : [];
   const forShops = shopIds.flatMap((id) => store.noticesForShop(id));
@@ -1190,7 +1020,6 @@ export async function apiShopBackup(shopId: string, ownerKey: string): Promise<s
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/backup?ownerKey=${encodeURIComponent(ownerKey)}`))?.doc ?? null;
   }
-  await readyForRead();
   try {
     return store.exportShopConfig(shopId);
   } catch {
@@ -1202,10 +1031,8 @@ export async function apiShopRestore(shopId: string, doc: store.ShopConfig, owne
   if (backendMode() === 'server') {
     return (await post(`/api/shop/${shopId}/backup`, { doc, ownerKey })).ok;
   }
-  await localWrite();
   try {
     store.restoreShopConfig(shopId, doc);
-    syncConfig(shopId); // the restored state must reach the shop's other devices too
     return true;
   } catch {
     return false;
@@ -1218,7 +1045,6 @@ export async function apiStampStatus(shopId: string): Promise<store.StampStatus>
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/stamps?deviceId=${encodeURIComponent(deviceId())}`))?.status ?? { enabled: false, required: 10, stamps: 0, redeemed: 0, rewardsAvailable: 0 };
   }
-  await readyForRead();
   return store.stampStatus(shopId, deviceId());
 }
 
@@ -1226,7 +1052,6 @@ export async function apiMyStampCards(): Promise<ReturnType<typeof store.myStamp
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/stamps?deviceId=${encodeURIComponent(deviceId())}`))?.cards ?? [];
   }
-  await readyForRead();
   return store.myStampCards(deviceId());
 }
 
@@ -1235,9 +1060,7 @@ export async function apiSetStampSettings(shopId: string, settings: { enabled: b
     await okJson(await post(`/api/shop/${shopId}/stamps`, settings, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setStampSettings(shopId, settings);
-  syncConfig(shopId);
 }
 
 // ---- twenty-features batch ------------------------------------------------
@@ -1246,9 +1069,7 @@ export async function apiToggleVip(shopId: string, customerKey: string): Promise
   if (backendMode() === 'server') {
     return (await okJson(await post(`/api/shop/${shopId}/vips`, { customerKey }))).vip;
   }
-  await localWrite();
   const on = store.toggleVip(shopId, customerKey);
-  syncConfig(shopId);
   return on;
 }
 
@@ -1256,7 +1077,6 @@ export async function apiShopGoal(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/settings`))?.goal ?? 0;
   }
-  await readyForRead();
   return store.shopGoal(shopId);
 }
 
@@ -1265,9 +1085,7 @@ export async function apiSetShopGoal(shopId: string, cents: number): Promise<voi
     await okJson(await post(`/api/shop/${shopId}/settings`, { goal: cents }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setShopGoal(shopId, cents);
-  syncConfig(shopId);
 }
 
 export async function apiSellGiftCard(shopId: string, amountCents: number, toName?: string): Promise<GiftCard | null> {
@@ -1275,7 +1093,6 @@ export async function apiSellGiftCard(shopId: string, amountCents: number, toNam
     const res = await post(`/api/shop/${shopId}/giftcards`, { amountCents, toName }, 'PUT');
     return res.ok ? (await res.json()).card : null;
   }
-  await localWrite();
   try {
     return store.sellGiftCardAtCounter(shopId, amountCents, toName);
   } catch {
@@ -1291,7 +1108,6 @@ export async function apiSetCustomerMemo(bookingId: string, text: string): Promi
     const res = await post(`/api/bookings/${bookingId}/memo`, { text, deviceId: deviceId() });
     return res.ok;
   }
-  await localWrite();
   try {
     store.setCustomerMemo(bookingId, deviceId(), text);
     return true;
@@ -1307,7 +1123,6 @@ export async function apiSendBookingMessage(bookingId: string, text: string): Pr
     if (res.ok) announceMessages();
     return res.ok;
   }
-  await localWrite();
   try {
     const msg = store.sendBookingMessage(bookingId, deviceId(), text);
     announceMessages();
@@ -1321,7 +1136,6 @@ export async function apiDayForecast(shopId: string): Promise<Array<{ iso: strin
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=forecast`))?.data ?? [];
   }
-  await readyForRead();
   return store.dayLoadForecast(shopId);
 }
 
@@ -1330,7 +1144,6 @@ export async function apiDayLoadRange(shopId: string, fromIso: string, count: nu
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=load-range&from=${fromIso}&count=${count}`))?.data ?? [];
   }
-  await readyForRead();
   return store.dayLoadRange(shopId, fromIso, count);
 }
 
@@ -1339,7 +1152,6 @@ export async function apiShopTrust(shopId: string): Promise<ReturnType<typeof st
     const t = (await getJson(`/api/shop/${shopId}/reports?view=trust`))?.data;
     if (t) return t;
   }
-  await readyForRead();
   return store.shopTrust(shopId);
 }
 
@@ -1347,7 +1159,6 @@ export async function apiQuietWindows(shopId: string): Promise<ReturnType<typeof
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=quiet-windows`))?.data ?? [];
   }
-  await readyForRead();
   return store.quietWindows(shopId);
 }
 
@@ -1355,7 +1166,6 @@ export async function apiMyReferralCode(): Promise<string> {
   if (backendMode() === 'server') {
     return (await okJson(await post('/api/me/lifecycle', { deviceId: deviceId() }))).code;
   }
-  await localWrite(); // registering the code is a write
   return store.myReferralCode(deviceId());
 }
 
@@ -1363,7 +1173,6 @@ export async function apiShopAnnouncement(shopId: string): Promise<string> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/settings`))?.announcement ?? '';
   }
-  await readyForRead();
   return store.shopAnnouncement(shopId);
 }
 
@@ -1372,9 +1181,7 @@ export async function apiSetShopAnnouncement(shopId: string, text: string): Prom
     await okJson(await post(`/api/shop/${shopId}/settings`, { announcement: text }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setShopAnnouncement(shopId, text);
-  syncConfig(shopId); // the banner must reach customers via the shop document
 }
 
 // ---- gift cards -----------------------------------------------------------
@@ -1393,7 +1200,6 @@ export async function apiBuyGiftCard(
     });
     return res.ok ? (await res.json()).card : null;
   }
-  await localWrite();
   try {
     return store.buyGiftCard(shopId, deviceId(), amountCents, opts, payment);
   } catch {
@@ -1406,7 +1212,6 @@ export async function apiMyGiftCards(): Promise<GiftCard[]> {
     const res = await fetch(`/api/me/giftcards?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).cards : [];
   }
-  await readyForRead();
   return store.giftCardsForDevice(deviceId());
 }
 
@@ -1417,7 +1222,6 @@ export async function apiShopGiftCards(
     const res = await fetch(`/api/shop/${shopId}/giftcards`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return store.giftCardsForShop(shopId);
 }
 
@@ -1428,7 +1232,6 @@ export async function apiCustomCategories(): Promise<Array<{ id: string; label: 
     const res = await fetch('/api/categories');
     return res.ok ? (await res.json()).categories : [];
   }
-  await readyForRead();
   return store.customCategories();
 }
 
@@ -1442,12 +1245,7 @@ export async function apiAddCustomCategory(label: string): Promise<{ id: string;
     });
     return res.ok ? (await res.json()).category : null;
   }
-  await ready();
-  try {
-    return backendMode() === 'supabase' ? await sb.addCustomCategory(label) : store.addCustomCategory(label);
-  } catch {
-    return store.addCustomCategory(label);
-  }
+  return store.addCustomCategory(label);
 }
 
 // ---- shop ownership (dashboard scoping) -----------------------------------
@@ -1456,7 +1254,6 @@ export async function apiMyShops(ownerKey: string): Promise<string[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/shops?ownerKey=${encodeURIComponent(ownerKey)}`))?.shopIds ?? [];
   }
-  await readyForRead();
   return store.shopsForOwner(ownerKey);
 }
 
@@ -1465,9 +1262,7 @@ export async function apiClaimShop(shopId: string, ownerKey: string): Promise<vo
     await okJson(await post(`/api/shop/${shopId}/owner`, { ownerKey }));
     return;
   }
-  await localWrite();
   store.claimShop(shopId, ownerKey);
-  syncConfig(shopId);
 }
 
 export async function apiReleaseShop(shopId: string, ownerKey: string): Promise<void> {
@@ -1475,9 +1270,7 @@ export async function apiReleaseShop(shopId: string, ownerKey: string): Promise<
     await okJson(await fetch(`/api/shop/${shopId}/owner?ownerKey=${encodeURIComponent(ownerKey)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.releaseShop(shopId, ownerKey);
-  syncConfig(shopId);
 }
 
 /** Store the answers given before a deletion; never blocks the deletion itself. */
@@ -1491,7 +1284,6 @@ export async function apiRecordExitFeedback(
       await okJson(await post('/api/feedback/exit', { kind, subject, answers }));
       return;
     }
-    await localWrite();
     store.recordExitFeedback(kind, subject, answers);
   } catch {
     // feedback is a nice-to-have — losing it must never strand the deletion
@@ -1520,9 +1312,7 @@ export async function apiAddService(
     });
     return;
   }
-  await localWrite();
   store.addService(shopId, input);
-  syncConfig(shopId);
 }
 
 export async function apiArchiveService(shopId: string, serviceId: string): Promise<void> {
@@ -1530,9 +1320,7 @@ export async function apiArchiveService(shopId: string, serviceId: string): Prom
     await fetch(`/api/shop/${shopId}/services/${serviceId}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.archiveService(shopId, serviceId);
-  syncConfig(shopId);
 }
 
 export async function apiShopServices(shopId: string) {
@@ -1540,7 +1328,6 @@ export async function apiShopServices(shopId: string) {
     const res = await fetch(`/api/shop/${shopId}/services`);
     return res.ok ? (await res.json()).services : [];
   }
-  await readyForRead();
   return store.effectiveServices(shopId);
 }
 
@@ -1553,9 +1340,7 @@ export async function apiAddPricingRule(shopId: string, rule: Record<string, unk
     });
     return;
   }
-  await localWrite();
   store.addPricingRule(shopId, rule as Parameters<typeof store.addPricingRule>[1]);
-  syncConfig(shopId);
 }
 
 export async function apiUpdatePricingRule(shopId: string, ruleId: string, patch: Record<string, unknown>): Promise<void> {
@@ -1567,9 +1352,7 @@ export async function apiUpdatePricingRule(shopId: string, ruleId: string, patch
     });
     return;
   }
-  await localWrite();
   store.updatePricingRule(shopId, ruleId, patch);
-  syncConfig(shopId);
 }
 
 export async function apiDeletePricingRule(shopId: string, ruleId: string): Promise<void> {
@@ -1577,9 +1360,7 @@ export async function apiDeletePricingRule(shopId: string, ruleId: string): Prom
     await fetch(`/api/shop/${shopId}/pricing-rules/${ruleId}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.deletePricingRule(shopId, ruleId);
-  syncConfig(shopId);
 }
 
 // ---- team (staff) & locations ---------------------------------------------
@@ -1589,7 +1370,6 @@ export async function apiShopStaff(shopId: string): Promise<StaffMember[]> {
     const res = await fetch(`/api/shop/${shopId}/staff`);
     return res.ok ? (await res.json()).staff : [];
   }
-  await readyForRead();
   return store.effectiveStaff(shopId);
 }
 
@@ -1605,9 +1385,7 @@ export async function apiAddStaff(
     });
     return;
   }
-  await localWrite();
   store.addStaff(shopId, input);
-  syncConfig(shopId);
 }
 
 export async function apiPatchStaff(shopId: string, staffId: string, patch: Partial<StaffMember>): Promise<void> {
@@ -1619,9 +1397,7 @@ export async function apiPatchStaff(shopId: string, staffId: string, patch: Part
     });
     return;
   }
-  await localWrite();
   store.patchStaff(shopId, staffId, patch);
-  syncConfig(shopId);
 }
 
 export type ArchiveStaffResult = { ok: true } | { ok: false; reason: 'last_staff' | 'has_bookings' | 'error' };
@@ -1635,13 +1411,8 @@ export async function apiArchiveStaff(shopId: string, staffId: string): Promise<
     const err = (await res.json().catch(() => ({}) as { error?: string })).error ?? '';
     return asReason(err);
   }
-  await localWrite();
   try {
     store.archiveStaff(shopId, staffId);
-    // Push BEFORE returning — this used to sit after the return, so archiving
-    // a stylist never reached the salon's other devices and they stayed
-    // bookable there until some unrelated config write happened to sync.
-    syncConfig(shopId);
     return { ok: true };
   } catch (e) {
     // last team member, or upcoming appointments still on their book —
@@ -1655,7 +1426,6 @@ export async function apiLocations(shopId: string): Promise<ShopLocation[]> {
     const res = await fetch(`/api/shop/${shopId}/locations`);
     return res.ok ? (await res.json()).locations : [];
   }
-  await readyForRead();
   return store.shopLocations(shopId);
 }
 
@@ -1668,9 +1438,7 @@ export async function apiAddLocation(shopId: string, input: Omit<ShopLocation, '
     });
     return;
   }
-  await localWrite();
   store.addLocation(shopId, input);
-  syncConfig(shopId);
 }
 
 export async function apiPatchLocation(shopId: string, locationId: string, patch: Partial<ShopLocation>): Promise<void> {
@@ -1682,9 +1450,7 @@ export async function apiPatchLocation(shopId: string, locationId: string, patch
     });
     return;
   }
-  await localWrite();
   store.patchLocation(shopId, locationId, patch);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteLocation(shopId: string, locationId: string): Promise<boolean> {
@@ -1692,10 +1458,8 @@ export async function apiDeleteLocation(shopId: string, locationId: string): Pro
     const res = await fetch(`/api/shop/${shopId}/locations/${locationId}`, { method: 'DELETE' });
     return res.ok;
   }
-  await localWrite();
   try {
     store.deleteLocation(shopId, locationId);
-    syncConfig(shopId);
     return true;
   } catch {
     return false;
@@ -1709,7 +1473,6 @@ export async function apiHrOverview(shopId: string, from: string, to: string): P
     const res = await fetch(`/api/shop/${shopId}/hr?from=${from}&to=${to}`);
     return res.ok ? (await res.json()).rows : [];
   }
-  await readyForRead();
   return store.hrOverview(shopId, from, to);
 }
 
@@ -1720,7 +1483,6 @@ export async function apiShopReviewsForOwner(shopId: string): Promise<ShopReview
     const res = await fetch(`/api/shop/${shopId}/reviews`);
     return res.ok ? (await res.json()).reviews : [];
   }
-  await readyForRead();
   return store.shopReviews(shopId);
 }
 
@@ -1733,7 +1495,6 @@ export async function apiReplyToReview(shopId: string, bookingId: string, text: 
     });
     return;
   }
-  await readyForWrite();
   store.setReviewReply(shopId, bookingId, text);
 }
 
@@ -1751,7 +1512,6 @@ export async function apiWaitlistOffer(
     if (res.ok) return { ok: true };
     return { ok: false, code: res.status === 409 ? 'slot_gone' : undefined };
   }
-  await localWrite();
   try {
     store.offerWaitlistSlot(shopId, entryId, startsAt);
     announceMessages();
@@ -1766,7 +1526,6 @@ export async function apiShopWaitlist(shopId: string, from: string): Promise<Sho
     const res = await fetch(`/api/shop/${shopId}/waitlist?from=${from}`);
     return res.ok ? (await res.json()).waiting : [];
   }
-  await readyForRead();
   return store.waitlistForShop(shopId, from);
 }
 
@@ -1777,7 +1536,6 @@ export async function apiShopCustomers(shopId: string): Promise<CustomerRow[]> {
     const res = await fetch(`/api/shop/${shopId}/customers`);
     return res.ok ? (await res.json()).customers : [];
   }
-  await readyForRead();
   return store.customersForShop(shopId);
 }
 
@@ -1786,7 +1544,6 @@ export async function apiSetupProgress(shopId: string): Promise<store.SetupProgr
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=setup`))?.data ?? { steps: [], done: 0, total: 0 };
   }
-  await readyForRead();
   return store.setupProgress(shopId);
 }
 
@@ -1799,8 +1556,6 @@ export async function apiImportCustomers(shopId: string, rows: Array<Record<stri
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'import_failed');
     return res.json();
   }
-  await localWrite();
-  // personal data: stays on this device/server, never in the synced shop document
   return store.importCustomers(shopId, rows);
 }
 
@@ -1809,7 +1564,6 @@ export async function apiClearImportedCustomers(shopId: string): Promise<void> {
     await fetch(`/api/shop/${shopId}/customers`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.clearImportedCustomers(shopId);
 }
 
@@ -1822,9 +1576,7 @@ export async function apiSetCustomerNote(shopId: string, key: string, note: stri
     });
     return;
   }
-  await localWrite();
   store.setCustomerNote(shopId, key, note);
-  syncConfig(shopId);
 }
 
 // ---- shop closures --------------------------------------------------------
@@ -1834,7 +1586,6 @@ export async function apiClosures(shopId: string): Promise<ShopClosure[]> {
     const res = await fetch(`/api/shop/${shopId}/closures`);
     return res.ok ? (await res.json()).closures : [];
   }
-  await readyForRead();
   return store.shopClosures(shopId);
 }
 
@@ -1850,9 +1601,7 @@ export async function apiAddClosure(
     });
     return;
   }
-  await localWrite();
   store.addClosure(shopId, input);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteClosure(shopId: string, closureId: string): Promise<void> {
@@ -1860,9 +1609,7 @@ export async function apiDeleteClosure(shopId: string, closureId: string): Promi
     await fetch(`/api/shop/${shopId}/closures/${closureId}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.deleteClosure(shopId, closureId);
-  syncConfig(shopId);
 }
 
 export async function apiShopCalendar(shopId: string, from: string, to: string): Promise<CalendarDay[]> {
@@ -1870,7 +1617,6 @@ export async function apiShopCalendar(shopId: string, from: string, to: string):
     const res = await fetch(`/api/shop/${shopId}/calendar?from=${from}&to=${to}`);
     return res.ok ? (await res.json()).days : [];
   }
-  await readyForRead();
   return store.shopCalendar(shopId, from, to);
 }
 
@@ -1879,7 +1625,6 @@ export async function apiRevenueReport(shopId: string, from: string, to: string)
     const res = await fetch(`/api/shop/${shopId}/revenue?from=${from}&to=${to}`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return store.revenueReport(shopId, from, to);
 }
 
@@ -1887,7 +1632,6 @@ export async function apiBookingLedger(shopId: string, from: string, to: string)
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=ledger&from=${from}&to=${to}`))?.data ?? [];
   }
-  await readyForRead();
   return store.bookingLedger(shopId, from, to);
 }
 
@@ -1896,7 +1640,6 @@ export async function apiDayClose(shopId: string, iso: string): Promise<DayClose
     const res = await fetch(`/api/shop/${shopId}/revenue?close=${iso}`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return store.dayCloseReport(shopId, iso);
 }
 
@@ -1905,7 +1648,6 @@ export async function apiRoster(shopId: string, from: string, to: string): Promi
     const res = await fetch(`/api/shop/${shopId}/roster?from=${from}&to=${to}`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return store.rosterCalendar(shopId, from, to);
 }
 
@@ -1922,9 +1664,7 @@ export async function apiAddAbsence(
     });
     return;
   }
-  await localWrite();
   store.addAbsence(staffId, input);
-  syncConfig(shopId);
 }
 
 export async function apiRequestAbsence(
@@ -1941,9 +1681,7 @@ export async function apiRequestAbsence(
     announceMessages();
     return;
   }
-  await localWrite();
   store.requestAbsence(staffId, input);
-  syncConfig(shopId);
   announceMessages();
 }
 
@@ -1957,9 +1695,7 @@ export async function apiApproveAbsence(shopId: string, staffId: string, absence
     announceMessages();
     return;
   }
-  await localWrite();
   store.approveAbsence(staffId, absenceId);
-  syncConfig(shopId);
   announceMessages();
 }
 
@@ -1968,7 +1704,6 @@ export async function apiStaffAbsences(shopId: string, staffId: string): Promise
     const res = await fetch(`/api/shop/${shopId}/staff/${staffId}/absences`);
     return res.ok ? (await res.json()).absences : [];
   }
-  await readyForRead();
   return store.absencesFor(staffId);
 }
 
@@ -1977,9 +1712,7 @@ export async function apiDeleteAbsence(shopId: string, staffId: string, absenceI
     await fetch(`/api/shop/${shopId}/staff/${staffId}/absences/${absenceId}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.deleteAbsence(staffId, absenceId);
-  syncConfig(shopId);
 }
 
 export type { ApiSlot, HrRow, RosterCalendar, CalendarDay, RevenueReport, CustomerRow, ShopReview, ShopWaitlistRow, ShopClosure, Absence, AbsenceKind, ShopPhoto, Message, ThreadSummary, StaffWeekDayView, AppNotice, BillingProfile, BookingConflict, DayCloseReport, GiftCard };
@@ -2003,7 +1736,6 @@ export async function apiBookingConflicts(
     const res = await fetch(`/api/shop/${shopId}/conflicts?${params}`);
     return res.ok ? (await res.json()).conflicts : [];
   }
-  await readyForRead();
   return store.bookingConflicts(shopId, { staffId, fromIso: from, toIso: to });
 }
 
@@ -2016,7 +1748,6 @@ export async function apiCheapestSlots(
   if (backendMode() === 'server') {
     return (await postJson(`/api/shop/${shopId}/discovery`, { view: 'cheapest', serviceIds, deviceId: deviceId() }))?.data ?? [];
   }
-  await readyForRead();
   return store.cheapestSlots(shopId, serviceIds, deviceId());
 }
 
@@ -2027,7 +1758,6 @@ export async function apiSuggestedAddOns(
   if (backendMode() === 'server') {
     return (await postJson(`/api/shop/${shopId}/discovery`, { view: 'add-ons', serviceIds, deviceId: deviceId() }))?.data ?? [];
   }
-  await readyForRead();
   return store.suggestedAddOns(shopId, serviceIds);
 }
 
@@ -2038,7 +1768,6 @@ export async function apiStaffInsights(
   if (backendMode() === 'server') {
     return (await postJson(`/api/shop/${shopId}/discovery`, { view: 'insights', serviceIds, deviceId: deviceId() }))?.data ?? {};
   }
-  await readyForRead();
   return store.staffInsights(shopId, serviceIds, deviceId());
 }
 
@@ -2050,7 +1779,6 @@ export async function apiAlternativesFor(
   if (backendMode() === 'server') {
     return (await postJson(`/api/shop/${shopId}/discovery`, { view: 'alternatives', serviceIds, isoDate, deviceId: deviceId() }))?.data ?? [];
   }
-  await readyForRead();
   return store.alternativesFor(shopId, serviceIds, isoDate, deviceId());
 }
 
@@ -2058,7 +1786,6 @@ export async function apiQuietDiscount(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/settings`))?.quietDiscount ?? 0;
   }
-  await readyForRead();
   return store.quietDiscountOf(shopId);
 }
 
@@ -2067,9 +1794,7 @@ export async function apiSetQuietDiscount(shopId: string, pct: number): Promise<
     await okJson(await post(`/api/shop/${shopId}/settings`, { quietDiscount: pct }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setQuietDiscount(shopId, pct);
-  syncConfig(shopId);
 }
 
 // ---- customer lifecycle batch: rhythm, people, recap, privacy, goodwill ----
@@ -2078,7 +1803,6 @@ export async function apiRebookCadence(): Promise<store.DueRebook[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/lifecycle?view=rebook&deviceId=${encodeURIComponent(deviceId())}`))?.data ?? [];
   }
-  await readyForRead();
   return store.rebookCadence(deviceId());
 }
 
@@ -2086,7 +1810,6 @@ export async function apiSavedPeople(): Promise<store.SavedPerson[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/people?deviceId=${encodeURIComponent(deviceId())}`))?.people ?? [];
   }
-  await readyForRead();
   return store.savedPeople(deviceId());
 }
 
@@ -2094,7 +1817,6 @@ export async function apiAddPerson(input: { name: string; emoji?: string; note?:
   if (backendMode() === 'server') {
     return (await okJson(await post('/api/me/people', { ...input, deviceId: deviceId() }))).person;
   }
-  await localWrite();
   return store.addPerson(deviceId(), input);
 }
 
@@ -2103,7 +1825,6 @@ export async function apiRemovePerson(personId: string): Promise<void> {
     await okJson(await fetch(`/api/me/people?deviceId=${encodeURIComponent(deviceId())}&personId=${encodeURIComponent(personId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.removePerson(deviceId(), personId);
 }
 
@@ -2112,7 +1833,6 @@ export async function apiCustomerRecap(year: number): Promise<store.YearRecap> {
     const r = (await getJson(`/api/me/lifecycle?view=recap&year=${year}&deviceId=${encodeURIComponent(deviceId())}`))?.data;
     if (r) return r;
   }
-  await readyForRead();
   return store.customerRecap(deviceId(), year);
 }
 
@@ -2120,7 +1840,6 @@ export async function apiExportMyData(): Promise<Record<string, unknown>> {
   if (backendMode() === 'server') {
     return (await okJson(await fetch(`/api/me/lifecycle?view=export&deviceId=${encodeURIComponent(deviceId())}`))).data;
   }
-  await readyForRead();
   return store.exportMyData(deviceId());
 }
 
@@ -2130,16 +1849,7 @@ export async function apiEraseMyData(): Promise<number> {
     store.eraseMyData(deviceId()); // and this browser's own mirror (saved people, notes)
     return erased;
   }
-  await localWrite();
-  const n = store.eraseMyData(deviceId());
-  // Erasure that only scrubs the local mirror would resurrect on the next
-  // sync — push every touched booking to the source of truth as well.
-  if (backendMode() === 'supabase') {
-    for (const b of store.bookingsForDevice(deviceId())) {
-      await sb.pushBooking(b).catch(() => {});
-    }
-  }
-  return n;
+  return store.eraseMyData(deviceId());
 }
 
 // ---- shop-floor batch: check-in, walk-ins, logbook, checklists, tech cards -
@@ -2149,11 +1859,8 @@ export async function apiCheckIn(bookingId: string): Promise<boolean> {
     const res = await post(`/api/bookings/${bookingId}/check-in`, { deviceId: deviceId() });
     return res.ok;
   }
-  await localWrite();
   try {
-    const b = store.checkIn(bookingId, deviceId());
-    // the whole point is that the SHOP's device sees the arrival
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+    store.checkIn(bookingId, deviceId());
     return true;
   } catch {
     return false;
@@ -2165,7 +1872,6 @@ export async function apiWalkIns(shopId: string): Promise<store.WalkInEntry[]> {
     const res = await fetch(`/api/shop/${shopId}/walkins`).catch(() => null);
     return res?.ok ? (await res.json()).walkIns : [];
   }
-  await readyForRead();
   return store.walkIns(shopId);
 }
 
@@ -2176,7 +1882,6 @@ export async function apiAddWalkIn(shopId: string, name: string, serviceIds: str
     if (!res.ok) throw new Error(body.error ?? 'error');
     return body.entry;
   }
-  await localWrite();
   return store.addWalkIn(shopId, name, serviceIds);
 }
 
@@ -2186,7 +1891,6 @@ export async function apiSetWalkInState(shopId: string, id: string, next: store.
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'error');
     return;
   }
-  await localWrite();
   store.setWalkInState(shopId, id, next);
 }
 
@@ -2195,7 +1899,6 @@ export async function apiRemoveWalkIn(shopId: string, id: string): Promise<void>
     await fetch(`/api/shop/${shopId}/walkins/${id}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.removeWalkIn(shopId, id);
 }
 
@@ -2204,7 +1907,6 @@ export async function apiConvertWalkIn(shopId: string, id: string): Promise<{ ok
     const res = await post(`/api/shop/${shopId}/walkins/${id}/convert`, {});
     return res.ok ? { ok: true, reference: (await res.json()).reference } : { ok: false };
   }
-  await localWrite();
   try {
     const b = store.convertWalkIn(shopId, id);
     return { ok: true, reference: b.reference };
@@ -2217,7 +1919,6 @@ export async function apiEstimatedWait(shopId: string): Promise<number | null> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/public`))?.waitMin ?? null;
   }
-  await readyForRead();
   return store.estimatedWaitMin(shopId);
 }
 
@@ -2225,7 +1926,6 @@ export async function apiLogEntries(shopId: string): Promise<store.LogEntry[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/logbook`))?.entries ?? [];
   }
-  await readyForRead();
   return store.logEntries(shopId);
 }
 
@@ -2234,9 +1934,7 @@ export async function apiAddLogEntry(shopId: string, authorStaffId: string, text
     await okJson(await post(`/api/shop/${shopId}/logbook`, { authorStaffId, text, pinned }));
     return;
   }
-  await localWrite();
   store.addLogEntry(shopId, authorStaffId, text, pinned);
-  syncConfig(shopId);
 }
 
 export async function apiAckLogEntry(shopId: string, entryId: string, staffId: string): Promise<void> {
@@ -2244,9 +1942,7 @@ export async function apiAckLogEntry(shopId: string, entryId: string, staffId: s
     await okJson(await post(`/api/shop/${shopId}/logbook`, { entryId, staffId }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.ackLogEntry(shopId, entryId, staffId);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteLogEntry(shopId: string, entryId: string): Promise<void> {
@@ -2254,16 +1950,13 @@ export async function apiDeleteLogEntry(shopId: string, entryId: string): Promis
     await okJson(await fetch(`/api/shop/${shopId}/logbook?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deleteLogEntry(shopId, entryId);
-  syncConfig(shopId);
 }
 
 export async function apiChecklists(shopId: string): Promise<store.ChecklistTemplate[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/checklists`))?.checklists ?? [];
   }
-  await readyForRead();
   return store.checklists(shopId);
 }
 
@@ -2274,9 +1967,7 @@ export async function apiSaveChecklist(
   if (backendMode() === 'server') {
     return (await okJson(await post(`/api/shop/${shopId}/checklists`, { template: tpl }))).checklist;
   }
-  await localWrite();
   const saved = store.saveChecklist(shopId, tpl);
-  syncConfig(shopId);
   return saved;
 }
 
@@ -2285,9 +1976,7 @@ export async function apiDeleteChecklist(shopId: string, id: string): Promise<vo
     await okJson(await fetch(`/api/shop/${shopId}/checklists?checklistId=${encodeURIComponent(id)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deleteChecklist(shopId, id);
-  syncConfig(shopId);
 }
 
 export async function apiChecklistCompletion(
@@ -2297,7 +1986,6 @@ export async function apiChecklistCompletion(
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/checklists?iso=${iso}`))?.completion ?? [];
   }
-  await readyForRead();
   return store.checklistCompletion(shopId, iso);
 }
 
@@ -2305,7 +1993,6 @@ export async function apiChecklistTicks(shopId: string, iso: string): Promise<st
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/checklists?iso=${iso}`))?.ticks ?? [];
   }
-  await readyForRead();
   return store.checklistTicks(shopId, iso);
 }
 
@@ -2314,9 +2001,7 @@ export async function apiTickChecklistItem(shopId: string, iso: string, itemId: 
     await okJson(await post(`/api/shop/${shopId}/checklists`, { iso, itemId, staffId }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.tickChecklistItem(shopId, iso, itemId, staffId);
-  syncConfig(shopId);
 }
 
 export async function apiSetTechRecord(
@@ -2328,10 +2013,7 @@ export async function apiSetTechRecord(
     await okJson(await post(`/api/shop/${shopId}/tech-records`, { bookingId, record: rec }));
     return;
   }
-  await localWrite();
-  const b = store.setTechRecord(shopId, bookingId, rec);
-  // a formula card only helps if the tablet at the backwash sees it too
-  if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+  store.setTechRecord(shopId, bookingId, rec);
 }
 
 export async function apiLatestTechRecord(
@@ -2341,7 +2023,6 @@ export async function apiLatestTechRecord(
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/tech-records?customerKey=${encodeURIComponent(customerKey)}`))?.latest ?? null;
   }
-  await readyForRead();
   return store.latestTechRecord(shopId, customerKey);
 }
 
@@ -2349,7 +2030,6 @@ export async function apiPublicQueue(shopId: string): Promise<{ queued: number; 
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/public`))?.queue ?? { queued: 0, waitMin: null };
   }
-  await readyForRead();
   return store.publicQueue(shopId);
 }
 
@@ -2359,7 +2039,6 @@ export async function apiCashEntries(shopId: string, iso: string): Promise<store
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/cash?iso=${iso}`))?.entries ?? [];
   }
-  await readyForRead();
   return store.cashEntries(shopId, iso);
 }
 
@@ -2372,9 +2051,7 @@ export async function apiAddCashEntry(
     await okJson(await post(`/api/shop/${shopId}/cash`, { iso, ...input }));
     return;
   }
-  await localWrite();
   store.addCashEntry(shopId, iso, input);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteCashEntry(shopId: string, iso: string, id: string): Promise<void> {
@@ -2382,16 +2059,13 @@ export async function apiDeleteCashEntry(shopId: string, iso: string, id: string
     await okJson(await fetch(`/api/shop/${shopId}/cash?iso=${iso}&entryId=${encodeURIComponent(id)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deleteCashEntry(shopId, iso, id);
-  syncConfig(shopId);
 }
 
 export async function apiDrawerReport(shopId: string, iso: string): Promise<store.DrawerReport> {
   if (backendMode() === 'server') {
     return (await okJson(await fetch(`/api/shop/${shopId}/cash?iso=${iso}`))).report;
   }
-  await readyForRead();
   return store.drawerReport(shopId, iso);
 }
 
@@ -2399,7 +2073,6 @@ export async function apiStaffEarnings(shopId: string, fromIso: string, toIso: s
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=staff-earnings&from=${fromIso}&to=${toIso}`))?.data ?? [];
   }
-  await readyForRead();
   return store.staffEarningsReport(shopId, fromIso, toIso);
 }
 
@@ -2408,7 +2081,6 @@ export async function apiUtilizationReport(shopId: string, fromIso: string, toIs
     const r = (await getJson(`/api/shop/${shopId}/reports?view=utilization&from=${fromIso}&to=${toIso}`))?.data;
     if (r) return r;
   }
-  await readyForRead();
   return store.utilizationReport(shopId, fromIso, toIso);
 }
 
@@ -2417,7 +2089,6 @@ export async function apiReviewTagStats(shopId: string): Promise<ReturnType<type
     const r = (await getJson(`/api/shop/${shopId}/reports?view=review-tags`))?.data;
     if (r) return r;
   }
-  await readyForRead();
   return store.reviewTagStats(shopId);
 }
 
@@ -2425,7 +2096,6 @@ export async function apiCareProfile(): Promise<store.CareProfile> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/care?deviceId=${encodeURIComponent(deviceId())}`))?.profile ?? { allergies: [], patchTests: [] };
   }
-  await readyForRead();
   return store.careProfile(deviceId());
 }
 
@@ -2434,7 +2104,6 @@ export async function apiSetAllergies(allergies: string[]): Promise<void> {
     await okJson(await post('/api/me/care', { allergies, deviceId: deviceId() }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setAllergies(deviceId(), allergies);
 }
 
@@ -2443,7 +2112,6 @@ export async function apiRecordPatchTest(shopId: string): Promise<void> {
     await okJson(await post('/api/me/care', { shopId, deviceId: deviceId() }));
     return;
   }
-  await localWrite();
   store.recordPatchTest(deviceId(), shopId);
 }
 
@@ -2451,7 +2119,6 @@ export async function apiPatchTestValid(shopId: string): Promise<boolean> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/care?deviceId=${encodeURIComponent(deviceId())}&shopId=${encodeURIComponent(shopId)}`))?.patchTestValid ?? false;
   }
-  await readyForRead();
   return store.patchTestValid(deviceId(), shopId);
 }
 
@@ -2461,7 +2128,6 @@ export async function apiResources(shopId: string): Promise<store.ShopResources 
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/settings`))?.resources ?? null;
   }
-  await readyForRead();
   return store.resourcesOf(shopId);
 }
 
@@ -2470,16 +2136,13 @@ export async function apiSetResources(shopId: string, res: store.ShopResources):
     await okJson(await post(`/api/shop/${shopId}/settings`, { resources: res }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setResources(shopId, res);
-  syncConfig(shopId);
 }
 
 export async function apiGapWindows(shopId: string, iso: string): Promise<store.GapWindow[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=gaps&iso=${iso}`))?.data ?? [];
   }
-  await readyForRead();
   return store.gapWindows(shopId, iso);
 }
 
@@ -2487,7 +2150,6 @@ export async function apiDayDrift(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=drift`))?.data ?? 0;
   }
-  await readyForRead();
   return store.dayDriftMin(shopId);
 }
 
@@ -2495,9 +2157,7 @@ export async function apiEnsureConsultService(shopId: string): Promise<{ id: str
   if (backendMode() === 'server') {
     return (await okJson(await post(`/api/shop/${shopId}/consult`, {}))).service;
   }
-  await localWrite();
   const svc = store.ensureConsultService(shopId);
-  syncConfig(shopId);
   return svc;
 }
 
@@ -2505,7 +2165,6 @@ export async function apiConsultDone(shopId: string): Promise<boolean> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/consult?deviceId=${encodeURIComponent(deviceId())}`))?.done ?? false;
   }
-  await readyForRead();
   return store.consultDone(deviceId(), shopId);
 }
 
@@ -2515,7 +2174,6 @@ export async function apiPackageOffers(shopId: string): Promise<store.PackageOff
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/packages`))?.offers ?? [];
   }
-  await readyForRead();
   return store.packageOffers(shopId);
 }
 
@@ -2527,9 +2185,7 @@ export async function apiSavePackageOffer(
     await okJson(await post(`/api/shop/${shopId}/packages`, { offer }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.savePackageOffer(shopId, offer);
-  syncConfig(shopId);
 }
 
 export async function apiDeletePackageOffer(shopId: string, offerId: string): Promise<void> {
@@ -2537,9 +2193,7 @@ export async function apiDeletePackageOffer(shopId: string, offerId: string): Pr
     await okJson(await fetch(`/api/shop/${shopId}/packages?offerId=${encodeURIComponent(offerId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deletePackageOffer(shopId, offerId);
-  syncConfig(shopId);
 }
 
 export async function apiBuyPackage(
@@ -2551,7 +2205,6 @@ export async function apiBuyPackage(
     const res = await post(`/api/shop/${shopId}/packages`, { offerId, payment, deviceId: deviceId() });
     return res.ok ? (await res.json()).pkg : null;
   }
-  await localWrite();
   try {
     return store.buyPackage(shopId, offerId, deviceId(), payment);
   } catch {
@@ -2563,7 +2216,6 @@ export async function apiMyPackages(): Promise<ReturnType<typeof store.myPackage
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/packages?deviceId=${encodeURIComponent(deviceId())}`))?.packages ?? [];
   }
-  await readyForRead();
   return store.myPackages(deviceId());
 }
 
@@ -2571,7 +2223,6 @@ export async function apiPackagesForShop(shopId: string): Promise<ReturnType<typ
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/packages`))?.stats ?? { soldCount: 0, outstandingUses: 0, outstandingCents: 0 };
   }
-  await readyForRead();
   return store.packagesForShop(shopId);
 }
 
@@ -2579,7 +2230,6 @@ export async function apiLastMinuteDeals(): Promise<store.Deal[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/lifecycle?view=deals&deviceId=${encodeURIComponent(deviceId())}`))?.data ?? [];
   }
-  await readyForRead();
   return store.lastMinuteDeals(deviceId());
 }
 
@@ -2593,7 +2243,6 @@ export async function apiGiftTreatment(
     const res = await post(`/api/shop/${shopId}/gift-treatment`, { serviceId, ...opts, payment, deviceId: deviceId() });
     return res.ok ? (await res.json()).card : null;
   }
-  await localWrite();
   try {
     return store.giftTreatment(shopId, deviceId(), serviceId, opts, payment);
   } catch {
@@ -2628,13 +2277,9 @@ export async function apiGroupHold(
     const d = await res.json();
     return { ok: true, holds: d.holds };
   }
-  await ready();
   const full: store.HoldInput = { ...input, deviceId: deviceId(), idempotencyKey: newIdempotencyKey() };
   try {
-    const holds =
-      backendMode() === 'supabase'
-        ? await sb.createGroupHold(full, friendNames)
-        : store.createGroupHold(full, friendNames);
+    const holds = store.createGroupHold(full, friendNames);
     return { ok: true, holds };
   } catch (e) {
     if (e instanceof store.SlotTaken) return { ok: false, code: 'slot_taken', alternatives: e.alternatives };
@@ -2647,7 +2292,6 @@ export async function apiMembershipOffer(shopId: string): Promise<store.Membersh
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/settings`))?.membershipOffer ?? null;
   }
-  await readyForRead();
   return store.membershipOffer(shopId);
 }
 
@@ -2656,9 +2300,7 @@ export async function apiSetMembershipOffer(shopId: string, offer: store.Members
     await okJson(await post(`/api/shop/${shopId}/settings`, { membershipOffer: offer }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setMembershipOffer(shopId, offer);
-  syncConfig(shopId);
 }
 
 export async function apiMyMembership(shopId: string): Promise<store.Membership | null> {
@@ -2666,7 +2308,6 @@ export async function apiMyMembership(shopId: string): Promise<store.Membership 
     const res = await fetch(`/api/shop/${shopId}/membership?deviceId=${encodeURIComponent(deviceId())}`).catch(() => null);
     return res?.ok ? (await res.json()).membership : null;
   }
-  await readyForRead();
   return store.myMembership(deviceId(), shopId);
 }
 
@@ -2675,7 +2316,6 @@ export async function apiJoinMembership(shopId: string): Promise<store.Membershi
     const res = await post(`/api/shop/${shopId}/membership`, { deviceId: deviceId() });
     return res.ok ? (await res.json()).membership : null;
   }
-  await localWrite();
   try {
     return store.joinMembership(deviceId(), shopId);
   } catch {
@@ -2688,7 +2328,6 @@ export async function apiLeaveMembership(shopId: string): Promise<void> {
     await fetch(`/api/shop/${shopId}/membership?deviceId=${encodeURIComponent(deviceId())}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.leaveMembership(deviceId(), shopId);
 }
 
@@ -2696,7 +2335,6 @@ export async function apiMembersOfShop(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/public`))?.members ?? 0;
   }
-  await readyForRead();
   return store.membersOfShop(shopId);
 }
 
@@ -2707,7 +2345,6 @@ export async function apiSetBirthday(mmdd: string | null): Promise<void> {
     await okJson(await post('/api/me/care', { birthday: mmdd, deviceId: deviceId() }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setBirthday(deviceId(), mmdd);
 }
 
@@ -2716,7 +2353,6 @@ export async function apiSetAccessNeeds(access: store.AccessNeeds | null): Promi
     await okJson(await post('/api/me/care', { access, deviceId: deviceId() }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setAccessNeeds(deviceId(), access);
 }
 
@@ -2724,7 +2360,6 @@ export async function apiAccessFacts(shopId: string): Promise<store.AccessFacts 
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/perks`))?.accessFacts ?? null;
   }
-  await readyForRead();
   return store.accessFactsOf(shopId);
 }
 
@@ -2733,16 +2368,13 @@ export async function apiSetAccessFacts(shopId: string, facts: store.AccessFacts
     await okJson(await post(`/api/shop/${shopId}/perks`, { accessFacts: facts }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setAccessFacts(shopId, facts);
-  syncConfig(shopId);
 }
 
 export async function apiBirthdayPerk(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/perks`))?.birthdayPerk ?? 0;
   }
-  await readyForRead();
   return store.birthdayPerkOf(shopId);
 }
 
@@ -2751,9 +2383,7 @@ export async function apiSetBirthdayPerk(shopId: string, pct: number): Promise<v
     await okJson(await post(`/api/shop/${shopId}/perks`, { birthdayPerk: pct }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.setBirthdayPerk(shopId, pct);
-  syncConfig(shopId);
 }
 
 export async function apiSetWouldRepeat(bookingId: string, on: boolean): Promise<boolean> {
@@ -2761,10 +2391,8 @@ export async function apiSetWouldRepeat(bookingId: string, on: boolean): Promise
     const res = await post(`/api/bookings/${bookingId}/would-repeat`, { on, deviceId: deviceId() });
     return res.ok;
   }
-  await localWrite();
   try {
-    const b = store.setWouldRepeat(bookingId, deviceId(), on);
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+    store.setWouldRepeat(bookingId, deviceId(), on);
     return true;
   } catch {
     return false;
@@ -2783,7 +2411,6 @@ export async function apiAddWatch(
     const res = await post('/api/me/watches', { shopId, serviceId, staffId, dow, deviceId: deviceId() }).catch(() => null);
     return res?.ok ? (await res.json()).watch : null;
   }
-  await localWrite();
   try {
     return store.addAvailabilityWatch(deviceId(), shopId, serviceId, staffId, dow);
   } catch {
@@ -2796,7 +2423,6 @@ export async function apiRemoveWatch(watchId: string): Promise<void> {
     await okJson(await fetch(`/api/me/watches?deviceId=${encodeURIComponent(deviceId())}&watchId=${encodeURIComponent(watchId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.removeAvailabilityWatch(deviceId(), watchId);
 }
 
@@ -2804,7 +2430,6 @@ export async function apiMyWatches(): Promise<ReturnType<typeof store.myWatches>
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/watches?deviceId=${encodeURIComponent(deviceId())}`))?.watches ?? [];
   }
-  await readyForRead();
   return store.myWatches(deviceId());
 }
 
@@ -2812,7 +2437,6 @@ export async function apiStaffPhotos(staffId: string): Promise<store.ShopPhoto[]
   if (backendMode() === 'server') {
     return (await getJson(`/api/staff/${encodeURIComponent(staffId)}/photos`))?.photos ?? [];
   }
-  await readyForRead();
   return store.staffPhotos(staffId);
 }
 
@@ -2820,10 +2444,8 @@ export async function apiAddStaffPhoto(shopId: string, staffId: string, dataUrl:
   if (backendMode() === 'server') {
     return (await post(`/api/shop/${shopId}/staff/${encodeURIComponent(staffId)}/photos`, { dataUrl, caption })).ok;
   }
-  await localWrite();
   try {
     store.addStaffPhoto(shopId, staffId, dataUrl, caption);
-    syncConfig(shopId);
     return true;
   } catch {
     return false;
@@ -2835,16 +2457,13 @@ export async function apiDeleteStaffPhoto(shopId: string, staffId: string, photo
     await okJson(await fetch(`/api/shop/${shopId}/staff/${encodeURIComponent(staffId)}/photos?photoId=${encodeURIComponent(photoId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deleteStaffPhoto(shopId, staffId, photoId);
-  syncConfig(shopId);
 }
 
 export async function apiStockItems(shopId: string): Promise<store.StockItem[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/stock`))?.items ?? [];
   }
-  await readyForRead();
   return store.stockItems(shopId);
 }
 
@@ -2856,9 +2475,7 @@ export async function apiSaveStockItem(
     await okJson(await post(`/api/shop/${shopId}/stock`, { item }));
     return;
   }
-  await localWrite();
   store.saveStockItem(shopId, item);
-  syncConfig(shopId);
 }
 
 export async function apiAdjustStock(shopId: string, itemId: string, delta: number): Promise<void> {
@@ -2866,9 +2483,7 @@ export async function apiAdjustStock(shopId: string, itemId: string, delta: numb
     await okJson(await post(`/api/shop/${shopId}/stock`, { itemId, delta }, 'PATCH'));
     return;
   }
-  await localWrite();
   store.adjustStock(shopId, itemId, delta);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteStockItem(shopId: string, itemId: string): Promise<void> {
@@ -2876,16 +2491,13 @@ export async function apiDeleteStockItem(shopId: string, itemId: string): Promis
     await okJson(await fetch(`/api/shop/${shopId}/stock?itemId=${encodeURIComponent(itemId)}`, { method: 'DELETE' }));
     return;
   }
-  await localWrite();
   store.deleteStockItem(shopId, itemId);
-  syncConfig(shopId);
 }
 
 export async function apiColourServicesThisWeek(shopId: string): Promise<number> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=colour-week`))?.data ?? 0;
   }
-  await readyForRead();
   return store.colourServicesThisWeek(shopId);
 }
 
@@ -2899,12 +2511,8 @@ export async function apiOpenDispute(
     if (res.ok) return { ok: true };
     return { ok: false, error: (await res.json().catch(() => ({}))).error ?? 'error' };
   }
-  await localWrite();
   try {
-    const d = store.openDispute(bookingId, deviceId(), kind, text);
-    // Disputes travel inside the shop config doc — same pattern as customer
-    // messages: the customer's device pushes so the shop's device can see it.
-    syncConfig(d.shopId);
+    store.openDispute(bookingId, deviceId(), kind, text);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -2915,7 +2523,6 @@ export async function apiMyDisputes(): Promise<store.Dispute[]> {
   if (backendMode() === 'server') {
     return (await getJson(`/api/me/disputes?deviceId=${encodeURIComponent(deviceId())}`))?.disputes ?? [];
   }
-  await readyForRead();
   return store.myDisputes(deviceId());
 }
 
@@ -2924,7 +2531,6 @@ export async function apiDisputesForShop(shopId: string): Promise<ReturnType<typ
     const res = await fetch(`/api/shop/${shopId}/disputes`).catch(() => null);
     return res?.ok ? (await res.json()).disputes : [];
   }
-  await readyForRead();
   return store.disputesForShop(shopId);
 }
 
@@ -2937,20 +2543,10 @@ export async function apiResolveDispute(
     await post(`/api/shop/${shopId}/disputes/${disputeId}`, resolution).catch(() => null);
     return;
   }
-  await localWrite();
-  let d: store.Dispute;
   try {
-    d = store.resolveDispute(shopId, disputeId, resolution);
+    store.resolveDispute(shopId, disputeId, resolution);
   } catch {
-    return; // unknown or foreign dispute — nothing to resolve
-  }
-  syncConfig(shopId);
-  // Goodwill lives on the booking (b.goodwill), and bookings sync via
-  // set_booking, not the config doc — without this push the customer's
-  // device would never see the €5 apology.
-  if (backendMode() === 'supabase') {
-    const b = store.getBooking(d.bookingId);
-    if (b) await sb.pushBooking(b).catch(() => {});
+    // unknown or foreign dispute — nothing to resolve
   }
 }
 
@@ -2959,7 +2555,6 @@ export async function apiShopStaffMeta(shopId: string, staffId: string): Promise
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=staff-meta&staffId=${encodeURIComponent(staffId)}`))?.data ?? [];
   }
-  await readyForRead();
   return store.effectiveStaff(shopId).find((s) => s.id === staffId)?.languages ?? [];
 }
 
@@ -2970,7 +2565,6 @@ export async function apiBundleDiscount(shopId: string): Promise<number> {
     const res = await fetch(`/api/shop/${shopId}/bundle`);
     return res.ok ? (await res.json()).pct : 0;
   }
-  await readyForRead();
   return store.bundleDiscountOf(shopId);
 }
 
@@ -2985,9 +2579,7 @@ export async function apiSetBundleDiscount(shopId: string, pct: number): Promise
     });
     return;
   }
-  await localWrite();
   store.setBundleDiscount(shopId, pct);
-  syncConfig(shopId);
 }
 
 export async function apiSetRunningLate(bookingId: string, min: number): Promise<boolean> {
@@ -2999,11 +2591,8 @@ export async function apiSetRunningLate(bookingId: string, min: number): Promise
     });
     return res.ok;
   }
-  await localWrite();
   try {
-    const b = store.setRunningLate(bookingId, deviceId(), min);
-    // the whole point is that the FLOOR sees it, not this phone
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+    store.setRunningLate(bookingId, deviceId(), min);
     return true;
   } catch {
     return false;
@@ -3029,7 +2618,6 @@ export async function apiRequestQuote(shopId: string, text: string): Promise<boo
     announceMessages();
     return res.ok;
   }
-  await readyForRead();
   const key = store.threadKeyForDevice(shopId, deviceId());
   const msg = await apiSendMessage(shopId, key, 'customer', text);
   return Boolean(msg);
@@ -3055,7 +2643,6 @@ export async function apiBuyCorporateBatch(
     const body = await res.json().catch(() => ({}));
     return res.ok ? { ok: true, batch: body.batch } : { ok: false, error: body.error ?? 'error' };
   }
-  await localWrite();
   try {
     return { ok: true, batch: store.buyCorporateBatch(shopId, deviceId(), company, count, amountCents, payment) };
   } catch (e) {
@@ -3068,7 +2655,6 @@ export async function apiMyCorporateBatches(): Promise<store.CorporateBatch[]> {
     const res = await fetch(`/api/me/corporate?deviceId=${encodeURIComponent(deviceId())}`);
     return res.ok ? (await res.json()).batches : [];
   }
-  await readyForRead();
   return store.myCorporateBatches(deviceId());
 }
 
@@ -3077,7 +2663,6 @@ export async function apiCorporateForShop(shopId: string): Promise<ReturnType<ty
     const res = await fetch(`/api/shop/${shopId}/corporate`);
     return res.ok ? await res.json() : null;
   }
-  await readyForRead();
   return store.corporateBatchesForShop(shopId);
 }
 
@@ -3101,11 +2686,8 @@ export async function apiAddRefPhoto(bookingId: string, dataUrl: string, caption
     const body = await res.json().catch(() => ({}));
     return { ok: false, reason: String(body.error ?? 'error') };
   }
-  await localWrite();
   try {
-    const b = store.addRefPhoto(bookingId, deviceId(), dataUrl, caption);
-    // the stylist reads these on their own device, so the booking must travel
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+    store.addRefPhoto(bookingId, deviceId(), dataUrl, caption);
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : 'error' };
@@ -3120,10 +2702,8 @@ export async function apiRemoveRefPhoto(bookingId: string, photoId: string): Pro
     );
     return;
   }
-  await localWrite();
   try {
-    const b = store.removeRefPhoto(bookingId, deviceId(), photoId);
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
+    store.removeRefPhoto(bookingId, deviceId(), photoId);
   } catch {
     // gone already
   }
@@ -3134,7 +2714,6 @@ export async function apiConsentText(shopId: string): Promise<string> {
     const res = await fetch(`/api/shop/${shopId}/policies`);
     return res.ok ? (await res.json()).consentText : '';
   }
-  await readyForRead();
   return store.consentTextOf(shopId);
 }
 
@@ -3146,7 +2725,6 @@ export async function apiConsentRequired(shopId: string, serviceIds: string[]): 
     );
     return res.ok ? (await res.json()).consentRequired : '';
   }
-  await readyForRead();
   return store.consentRequired(shopId, serviceIds);
 }
 
@@ -3159,9 +2737,7 @@ export async function apiSetConsentText(shopId: string, text: string): Promise<v
     });
     return;
   }
-  await localWrite();
   store.setConsentText(shopId, text);
-  syncConfig(shopId);
 }
 
 export async function apiArrivalNote(shopId: string): Promise<string> {
@@ -3171,7 +2747,6 @@ export async function apiArrivalNote(shopId: string): Promise<string> {
     );
     return res.ok ? (await res.json()).arrivalNote : '';
   }
-  await readyForRead();
   return store.arrivalNoteFor(shopId, deviceId());
 }
 
@@ -3183,7 +2758,6 @@ export async function apiArrivalNoteOwn(shopId: string): Promise<string> {
     const res = await fetch(`/api/shop/${shopId}/policies/owner`);
     return res.ok ? (await res.json()).arrivalNoteOwn : '';
   }
-  await readyForRead();
   return store.arrivalNoteOf(shopId);
 }
 
@@ -3196,9 +2770,7 @@ export async function apiSetArrivalNote(shopId: string, note: string): Promise<v
     });
     return;
   }
-  await localWrite();
   store.setArrivalNote(shopId, note);
-  syncConfig(shopId);
 }
 
 export async function apiRetailItems(shopId: string): Promise<store.RetailItem[]> {
@@ -3206,7 +2778,6 @@ export async function apiRetailItems(shopId: string): Promise<store.RetailItem[]
     const res = await fetch(`/api/shop/${shopId}/retail`);
     return res.ok ? (await res.json()).items : [];
   }
-  await readyForRead();
   return store.retailItems(shopId);
 }
 
@@ -3222,9 +2793,7 @@ export async function apiSaveRetailItem(
     });
     return;
   }
-  await localWrite();
   store.saveRetailItem(shopId, item);
-  syncConfig(shopId);
 }
 
 export async function apiDeleteRetailItem(shopId: string, itemId: string): Promise<void> {
@@ -3232,9 +2801,7 @@ export async function apiDeleteRetailItem(shopId: string, itemId: string): Promi
     await fetch(`/api/shop/${shopId}/retail/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     return;
   }
-  await localWrite();
   store.deleteRetailItem(shopId, itemId);
-  syncConfig(shopId);
 }
 
 export type RetailLine = NonNullable<store.Booking['retail']>[number];
@@ -3258,11 +2825,8 @@ export async function apiAddRetail(shopId: string, bookingId: string, itemId: st
     const d = await res.json();
     return { ok: true, retail: d.retail, totalCents: d.totalCents };
   }
-  await localWrite();
   try {
     const b = store.addRetail(shopId, bookingId, itemId, qty);
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
-    syncConfig(shopId); // the shelf count moved too
     return { ok: true, retail: b.retail ?? [], totalCents: b.quote.totalCents };
   } catch {
     return { ok: false };
@@ -3276,11 +2840,8 @@ export async function apiRemoveRetail(shopId: string, bookingId: string, index: 
     const d = await res.json();
     return { ok: true, retail: d.retail, totalCents: d.totalCents };
   }
-  await localWrite();
   try {
     const b = store.removeRetail(shopId, bookingId, index);
-    if (backendMode() === 'supabase') await sb.pushBooking(b).catch(() => {});
-    syncConfig(shopId);
     return { ok: true, retail: b.retail ?? [], totalCents: b.quote.totalCents };
   } catch {
     return { ok: false };
@@ -3292,17 +2853,14 @@ export async function apiCancelReasonStats(shopId: string): Promise<ReturnType<t
     const res = await fetch(`/api/shop/${shopId}/cancel-reasons`);
     return res.ok ? (await res.json()).rows : [];
   }
-  await readyForRead();
   return store.cancelReasonStats(shopId);
 }
 
 export async function apiToggleFollow(staffId: string): Promise<boolean> {
-  await localWrite();
   return store.toggleFollowStaff(deviceId(), staffId);
 }
 
 export async function apiFollowedStaff(): Promise<string[]> {
-  await readyForRead();
   return store.followedStaff(deviceId());
 }
 
@@ -3320,7 +2878,6 @@ export async function apiFollowedOpenings(): Promise<ReturnType<typeof store.fol
     });
     return res.ok ? (await res.json()).rows : [];
   }
-  await readyForRead();
   return store.followedOpenings(deviceId());
 }
 
@@ -3333,7 +2890,6 @@ export async function apiEarliestAcross(shopIds: string[]): Promise<ReturnType<t
     });
     return res.ok ? (await res.json()).rows : [];
   }
-  await readyForRead();
   return store.earliestAcross(shopIds, deviceId());
 }
 
@@ -3345,7 +2901,6 @@ export async function apiLeaveBy(
   if (backendMode() === 'server') {
     return (await getJson(`/api/shop/${shopId}/reports?view=leave-by&startsAt=${startsAt}&mode=${mode}`))?.data ?? null;
   }
-  await readyForRead();
   return store.leaveBy(shopId, startsAt, mode);
 }
 
@@ -3356,7 +2911,6 @@ export async function apiShopRefs(ids: string[]): Promise<Array<{ id: string; na
   if (backendMode() === 'server') {
     return (await getJson(`/api/shops/refs?ids=${ids.map(encodeURIComponent).join(',')}`))?.shops ?? [];
   }
-  await readyForRead();
   return ids.flatMap((id) => {
     const s = store.shopById(id);
     return s ? [{ id: s.id, name: s.name, emoji: s.emoji }] : [];
@@ -3367,8 +2921,8 @@ export async function apiShopRefs(ids: string[]): Promise<Array<{ id: string; na
 //
 // Server mode: every call carries the key the admin typed on /admin, held in
 // sessionStorage only (gone when the tab closes), as `x-admin-key`; the routes
-// compare it with STYLENOW_ADMIN_KEY. Local/static mode (and the Supabase
-// mirror) runs the engine in this browser — there is no server to protect
+// compare it with STYLENOW_ADMIN_KEY. Local/static mode runs the
+// engine in this browser — there is no server to protect
 // anything, so these call the store directly; it is a demo of the screen.
 
 const ADMIN_KEY_STORE = 'stylenow.admin.key';
@@ -3415,7 +2969,6 @@ export interface PlatformOverview {
 
 export async function apiAdminApplications(): Promise<ShopApplication[]> {
   if (backendMode() === 'server') return (await adminFetch('/api/admin/applications')).applications;
-  await readyForRead();
   return store.allApplications();
 }
 
@@ -3423,13 +2976,11 @@ export async function apiAdminDecide(id: string, action: 'approve' | 'reject', r
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/applications', 'POST', { id, action, reason })).application;
   }
-  await localWrite();
   return action === 'approve' ? store.approveApplication(id) : store.rejectApplication(id, reason ?? '');
 }
 
 export async function apiAdminSettings(): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
   if (backendMode() === 'server') return (await adminFetch('/api/admin/settings')).settings;
-  await readyForRead();
   return store.platformSettings();
 }
 
@@ -3438,7 +2989,6 @@ export async function apiAdminSetOwnCustomersFree(on: boolean): Promise<{ requir
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { ownCustomersFree: on })).settings;
   }
-  await localWrite();
   store.setOwnCustomersFree(on);
   return store.platformSettings();
 }
@@ -3447,7 +2997,6 @@ export async function apiAdminSetRequireApproval(on: boolean): Promise<{ require
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { requireApproval: on })).settings;
   }
-  await localWrite();
   store.setRequireApproval(on);
   return store.platformSettings();
 }
@@ -3456,14 +3005,12 @@ export async function apiAdminOverview(fromIso: string, toIso: string): Promise<
   if (backendMode() === 'server') {
     return adminFetch(`/api/admin/shops?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`);
   }
-  await readyForRead();
   const { rows, totals } = store.platformOverview(fromIso, toIso);
   return { rows: rows.map((r) => ({ ...r, slug: store.shopById(r.shopId)?.slug ?? '' })), totals, breakage: store.voucherBreakage() };
 }
 
 export async function apiAdminGrowth(): Promise<store.GrowthMetrics> {
   if (backendMode() === 'server') return adminFetch('/api/admin/growth');
-  await readyForRead();
   return store.growthMetrics();
 }
 
@@ -3472,7 +3019,6 @@ export async function apiAdminSetPaused(shopId: string, paused: boolean): Promis
     await adminFetch('/api/admin/shops', 'PATCH', { shopId, paused });
     return;
   }
-  await localWrite();
   store.setShopPaused(shopId, paused);
 }
 
@@ -3538,7 +3084,6 @@ export async function apiCompanyStatement(): Promise<store.CompanyStatement> {
     if (res.ok) return (await res.json()).statement;
     return store.companyStatement('');
   }
-  await readyForRead();
   return store.companyStatement(deviceId());
 }
 
@@ -3546,13 +3091,11 @@ export async function apiCompanyStatement(): Promise<store.CompanyStatement> {
 
 export async function apiAdminLeads(): Promise<store.Lead[]> {
   if (backendMode() === 'server') return (await adminFetch('/api/admin/leads')).leads;
-  await readyForRead();
   return store.allLeads();
 }
 
 export async function apiAdminImportLeads(rows: Array<Record<string, unknown>>): Promise<{ added: number; updated: number; skipped: number }> {
   if (backendMode() === 'server') return adminFetch('/api/admin/leads', 'POST', { rows });
-  await localWrite();
   return store.importLeads(rows);
 }
 
@@ -3561,7 +3104,6 @@ export async function apiAdminUpdateLead(id: string, patch: { status?: store.Lea
     await adminFetch('/api/admin/leads', 'PATCH', { id, ...patch });
     return;
   }
-  await localWrite();
   store.updateLead(id, patch);
 }
 
@@ -3570,14 +3112,12 @@ export async function apiLeadPrefill(id: string): Promise<ReturnType<typeof stor
     const res = await fetch(`/api/leads/${encodeURIComponent(id)}`);
     return res.ok ? (await res.json()).lead : null;
   }
-  await readyForRead();
   return store.leadPrefill(id);
 }
 
 /** A salon's public slug (its booking link), wherever the salon lives. */
 export async function apiShopSlug(shopId: string): Promise<string | null> {
   if (backendMode() === 'server') return (await getJson(`/api/shop/${shopId}/public`))?.slug ?? null;
-  await readyForRead();
   return store.shopById(shopId)?.slug ?? null;
 }
 
@@ -3608,7 +3148,6 @@ export async function apiRevokeStaffLogin(shopId: string, email: string): Promis
 /** The salon's country code (decides which cash-register notice applies). */
 export async function apiShopCountry(shopId: string): Promise<string> {
   if (backendMode() === 'server') return (await getJson(`/api/shop/${shopId}/public`))?.country ?? 'DE';
-  await readyForRead();
   return store.shopCountry(shopId);
 }
 
@@ -3618,13 +3157,11 @@ export type SalonReferralStats = ReturnType<typeof store.salonReferralStats>;
 
 export async function apiSalonReferralStats(shopId: string): Promise<SalonReferralStats | null> {
   if (backendMode() === 'server') return getJson(`/api/shop/${shopId}/salon-referral`);
-  await readyForRead();
   return store.shopById(shopId) ? store.salonReferralStats(shopId) : null;
 }
 
 export async function apiSalonReferrerName(code: string): Promise<string | null> {
   if (backendMode() === 'server') return (await getJson(`/api/salon-ref/${encodeURIComponent(code)}`))?.name ?? null;
-  await readyForRead();
   return store.salonReferrerName(code);
 }
 
@@ -3635,12 +3172,10 @@ export type CustomerLevel = ReturnType<typeof store.customerLevel>;
 /** This device's invite code and level (Silver, Gold, …). */
 export async function apiMyReferralStatus(): Promise<{ code: string; level: CustomerLevel }> {
   if (backendMode() === 'server') return okJson(await post('/api/me/lifecycle', { deviceId: deviceId() }));
-  await localWrite();
   return { code: store.myReferralCode(deviceId()), level: store.customerLevel(deviceId()) };
 }
 
 export async function apiShopBadges(shopId: string): Promise<store.BadgeId[]> {
   if (backendMode() === 'server') return (await getJson(`/api/shop/${shopId}/public`))?.badges ?? [];
-  await readyForRead();
   return store.shopBadges(shopId);
 }

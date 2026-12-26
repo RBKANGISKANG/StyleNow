@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Vouchercode","","",""
 "acc_signin","Sign in","Inloggen","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Ik ga akkoord met de Algemene voorwaarden en het Privacybeleid (verplicht)","acc_terms: 'Servicevoorwaarden' replaced with standard Dutch 'Algemene voorwaarden'","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demosessie — echte OAuth wordt actief zodra de provider in Supabase is ingeschakeld.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demosessie — er wordt geen echt account gebruikt; alles blijft op dit apparaat.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Bijna klaar — bevestig de link die we je zojuist mailden en log dan in.","","",""
 "acc_consents","Privacy & consents","Privacy & toestemmingen","","",""
 "acc_export","Download my data (JSON)","Mijn gegevens downloaden (JSON)","","",""

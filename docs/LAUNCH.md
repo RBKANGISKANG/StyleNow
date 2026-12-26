@@ -2,6 +2,19 @@
 
 The server build (`npm run build && npm run start` in `apps/web`) is the real product: logins, salon-only routes, payments, emails. Static builds (GitHub Pages, Android app) are demos that run in the browser.
 
+## Supported modes
+
+There are exactly two. The mode is fixed when the app is built, by `NEXT_PUBLIC_BACKEND`.
+
+| Mode | How to get it | What it is | Real customer data? |
+|---|---|---|---|
+| **server** | leave `NEXT_PUBLIC_BACKEND` unset (the default) | The Next.js server with its `/api` routes and Postgres. Logins, permissions, payments, emails, full booking history, platform switches shared by everyone. | **Yes — the only mode for production.** |
+| **local** | `NEXT_PUBLIC_BACKEND=local` (the GitHub Pages and Android builds set it) | A demo. The whole app runs in one browser and saves to that browser's storage. Nothing is sent anywhere; two browsers never see each other's data. | No. Demo only. |
+
+A third mode, in which the browser talked to Supabase directly, has been **removed**. It could not protect customer data: the database key it used is public, so anyone could read and overwrite bookings, customer notes and messages. `NEXT_PUBLIC_BACKEND=supabase` no longer exists (any value other than `local` means the server), and the `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` variables are no longer read — delete them from your hosting settings.
+
+Supabase is still a good place for the database. It is used only as a Postgres host, through `DATABASE_URL`, by the server.
+
 ## Environment variables
 
 | Variable | Needed | What it does |
@@ -25,9 +38,22 @@ Leave `NEXT_PUBLIC_BACKEND` unset on a server deployment (the default is the ser
 
 On first start the server creates `stylenow_records` (one row per booking, salon, account, lead …) and `stylenow_backups` (one full snapshot per day, last 14 kept). Data from the older single-row format is moved over automatically.
 
+### Closing the database to the public key (do this once)
+
+Only the server may talk to the database. On Supabase every project also has a public key ("anon" / "publishable") that works from any browser, so the tables must be closed to it.
+
+1. Supabase dashboard → **SQL Editor** → paste all of `db/supabase/schema.sql` → **Run**. It is safe to run again and deletes no data.
+2. The last result must read `OK — no StyleNow table can be read or written with the public key`. If it starts with `NOT CLOSED`, it lists what is still open.
+
+This matters most **if this Supabase project was ever used with the old direct-Supabase mode** (an earlier `schema.sql` was run in it): its `bookings`, `shop_state`, `waitlist` and other tables are open to the public key until you run the new file. The file closes them and removes the three functions that let any visitor write bookings. The old data stays in those tables, unreachable; the server never reads it. The commented block at the end of the file deletes those tables when you no longer need them — recommended, since they may hold guest names, phone numbers, customer notes and messages.
+
+Also in that case: Supabase → **Authentication** → turn off new sign-ups (the app no longer uses Supabase logins) and delete any users listed there.
+
+The server switches row-level security on for its own tables at every start as well, so a project where the file was never run is still closed for `stylenow_records` and `stylenow_backups`.
+
 Run exactly **one** server process per database: a second one refuses to start (it would overwrite the first one's data). For more traffic, give that one process more CPU/RAM.
 
-Check the database any time: `DATABASE_URL=… npm run db:check`.
+Check the database any time: `DATABASE_URL=… npm run db:check`. It fails if any table is reachable with the public key, if the server's state or its daily backup is missing, or if a booking breaks a money rule.
 
 ## Before launch: test Stripe for real
 
@@ -90,8 +116,8 @@ Dashboard → Customers → **Import customers (CSV)**. One row per customer wit
 - Imported customers appear in the customer list ("imported") until they book, and are recognised as the business's own customers by phone or email — commission-free under the rule above.
 - Each contact detail counts from the day it was imported: importing someone *after* StyleNow brought them changes nothing.
 - At most 5,000 imported customers per business. "Remove imported list" deletes the list again; bookings are not touched.
-- The list is personal data: it is stored on the server only and is never part of the shop document that browsers sync. A customer's "delete my data" removes them from it.
-- This recognition (and the "own customers" rule in general) needs **server mode** with the full booking history. The browser-only demo and the direct-Supabase mode only see recent bookings and are not reliable for it.
+- The list is personal data: it is stored on the server only and is not part of the shop's backup download. A customer's "delete my data" removes them from it.
+- This recognition (and the "own customers" rule in general) needs **server mode** with the full booking history. The browser-only demo knows only what happened in that one browser and is not reliable for it.
 
 ## Getting-started checklist
 

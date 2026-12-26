@@ -1,24 +1,21 @@
 'use client';
 /**
- * Accounts & sessions, three transports like the rest of the app:
+ * Accounts & sessions, two transports like the rest of the app:
  *
- *  - supabase mode: real auth — email/password via supabase.auth.signUp
- *    (respects the project's email-confirmation setting) and OAuth via
- *    signInWithOAuth (Google / Apple / Facebook — the provider must be
- *    enabled in the Supabase dashboard; we surface a clear hint if not).
- *    The profile document lives in the `profiles` table (RLS: own row only).
+ *  - server mode: real accounts on this deployment's own /api/auth routes,
+ *    carried by a session cookie. Google sign-in when the server offers it.
  *
- *  - local / server-demo mode: accounts live in this browser's localStorage
- *    with a SHA-256'd password — good enough to demonstrate the full
- *    registration UX, clearly not a security boundary. Social buttons create
- *    a labelled demo session so the flow stays walkable.
+ *  - local mode (the static demo): accounts live in this browser's
+ *    localStorage with a SHA-256'd password — good enough to demonstrate the
+ *    full registration UX, clearly not a security boundary, and nothing
+ *    leaves the device. Social buttons create a labelled demo session so the
+ *    flow stays walkable.
  *
  * Collected profile data is the superset a marketplace actually needs; the
  * consents mirror the GDPR posture of the scaffold (terms required,
  * marketing & personalisation opt-in, export + delete self-service).
  */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import * as sb from '@/lib/supabase-backend';
 import * as store from '@/core/store';
 import { adoptDeviceId, deviceId } from '@/lib/device';
 import { backendMode } from '@/lib/api';
@@ -62,7 +59,7 @@ const Ctx = createContext<AuthCtx | null>(null);
 
 const ACCOUNTS_KEY = 'sn-accounts';
 
-/** Server mode (the app's own /api): real accounts on our own server, session cookie. Supabase mode keeps Supabase auth. */
+/** Server mode (the app's own /api): real accounts on our own server, session cookie. */
 const serverAuth = () => backendMode() === 'server';
 
 async function authCall(path: string, method: string, body?: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
@@ -108,12 +105,6 @@ interface StoredAccount extends Profile {
   id: string;
   passHash: string;
   provider: SessionUser['provider'];
-}
-
-/** GoTrue reports network failures as error objects, not exceptions. */
-function isNetworkAuthError(e: { message?: string; status?: number } | null): boolean {
-  if (!e) return false;
-  return e.status === 0 || /fetch|network|timed? ?out|abort/i.test(e.message ?? '');
 }
 
 async function sha256(text: string): Promise<string> {
@@ -163,19 +154,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
         return;
       }
-      if (sb.isConfigured()) {
-        try {
-          const client = await sb.authClient();
-          const { data } = await client.auth.getSession();
-          if (data.session?.user) {
-            setUser(await sb.loadSessionUser(data.session.user));
-            setLoading(false);
-            return;
-          }
-        } catch {
-          // fall through to local session
-        }
-      }
       try {
         const raw = localStorage.getItem(SESSION_KEY);
         if (raw) {
@@ -201,29 +179,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(fromServer(r.data.user as Record<string, unknown>));
       return { ok: true };
     }
-    if (sb.isConfigured()) {
-      try {
-        const client = await sb.authClient();
-        const { data, error } = await client.auth.signUp({
-          email,
-          password,
-          options: { data: { name: profile.name } },
-        });
-        if (error) {
-          if (!isNetworkAuthError(error)) return { ok: false, error: error.message };
-          throw error; // network — degrade to the demo path below
-        }
-        if (data.user) await sb.saveProfile(data.user.id, { ...profile, email });
-        if (data.session?.user) {
-          setUser(await sb.loadSessionUser(data.session.user));
-          return { ok: true };
-        }
-        return { ok: true, needsEmailConfirm: true };
-      } catch (e) {
-        sb.markUnavailable(e);
-        // fall through to demo registration so the flow still completes
-      }
-    }
     const accounts = readAccounts();
     if (accounts.some((a) => a.email === email)) return { ok: false, error: 'email_taken' };
     const acc: StoredAccount = {
@@ -248,23 +203,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(fromServer(r.data.user as Record<string, unknown>));
       return { ok: true };
     }
-    if (sb.isConfigured()) {
-      try {
-        const client = await sb.authClient();
-        const { data, error } = await client.auth.signInWithPassword({ email, password });
-        if (error) {
-          if (!isNetworkAuthError(error)) return { ok: false, error: error.message };
-          throw error;
-        }
-        if (data.session?.user) {
-          setUser(await sb.loadSessionUser(data.session.user));
-          return { ok: true };
-        }
-        return { ok: false, error: 'no_session' };
-      } catch (e) {
-        sb.markUnavailable(e);
-      }
-    }
     const acc = readAccounts().find((a) => a.email === email);
     if (!acc || acc.passHash !== (await sha256(password))) return { ok: false, error: 'bad_credentials' };
     localStorage.setItem(SESSION_KEY, JSON.stringify({ email }));
@@ -278,24 +216,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (provider !== 'google' || !(await authCall('providers', 'GET')).data.google) return { ok: false, error: 'social_not_available' };
       window.location.assign(`/api/auth/google/start?device=${encodeURIComponent(deviceId())}&back=${encodeURIComponent(window.location.pathname)}`);
       return { ok: true };
-    }
-    if (sb.isConfigured()) {
-      try {
-        const client = await sb.authClient();
-        const { error } = await client.auth.signInWithOAuth({
-          provider,
-          options: { redirectTo: window.location.origin + window.location.pathname },
-        });
-        // On success the browser navigates away; an error usually means the
-        // provider is not enabled in the Supabase dashboard.
-        if (error) {
-          if (!isNetworkAuthError(error)) return { ok: false, error: error.message };
-          throw error;
-        }
-        return { ok: true };
-      } catch (e) {
-        sb.markUnavailable(e);
-      }
     }
     // demo social session
     const email = `demo.${provider}@stylenow.local`;
@@ -327,14 +247,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (serverAuth()) {
         await authCall('me', 'PATCH', { profile: next });
         return;
-      }
-      if (!user.demo && sb.isConfigured()) {
-        try {
-          await sb.saveProfile(user.id, next);
-          return;
-        } catch (e) {
-          sb.markUnavailable(e);
-        }
       }
       writeAccounts(
         readAccounts().map((a) => (a.email === user.email ? { ...a, ...next } : a)),
@@ -370,15 +282,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return;
     }
-    if (!user.demo && sb.isConfigured()) {
-      try {
-        await sb.deleteProfile(user.id);
-        const client = await sb.authClient();
-        await client.auth.signOut();
-      } catch {
-        // proceed with local cleanup regardless
-      }
-    }
     writeAccounts(readAccounts().filter((a) => a.email !== user.email));
     localStorage.removeItem(SESSION_KEY);
     setUser(null);
@@ -392,17 +295,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return;
     }
-    if (user && !user.demo && sb.isConfigured()) {
-      try {
-        const client = await sb.authClient();
-        await client.auth.signOut();
-      } catch {
-        // session is cleared locally below either way
-      }
-    }
     localStorage.removeItem(SESSION_KEY);
     setUser(null);
-  }, [user]);
+  }, []);
 
   return (
     <Ctx.Provider value={{ user, loading, register, login, loginSocial, updateProfile, exportData, deleteAccount, logout }}>

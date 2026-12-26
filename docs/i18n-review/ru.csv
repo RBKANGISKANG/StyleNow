@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Промокод","","",""
 "acc_signin","Sign in","Войти","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Я принимаю Условия использования и Политику конфиденциальности (обязательно)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Демо-сессия — настоящий OAuth заработает, когда провайдер будет включён в Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Демо-сессия — настоящий аккаунт не используется; всё остаётся на этом устройстве.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Почти готово — подтвердите ссылку, которую мы только что отправили на почту, и войдите.","","",""
 "acc_consents","Privacy & consents","Конфиденциальность и согласия","","",""
 "acc_export","Download my data (JSON)","Скачать мои данные (JSON)","","",""

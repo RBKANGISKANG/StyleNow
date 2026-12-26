@@ -89,6 +89,38 @@ async function postgresBackend(url: string): Promise<Backend> {
       doc      jsonb not null
     );`);
 
+  // These tables hold every booking, account and message. On Supabase a table
+  // in `public` is reachable with the project's public (anon) key unless
+  // row-level security is on, so switch it on here rather than trust that
+  // db/supabase/schema.sql was run by hand. No policies are created: nobody
+  // gets in through the public API. This server connects as the tables' owner,
+  // which row-level security does not restrict.
+  try {
+    await pool.query(`
+      alter table public.stylenow_records enable row level security;
+      alter table public.stylenow_backups enable row level security;
+      do $$
+      declare r text;
+      begin
+        if to_regclass('public.stylenow_state') is not null then
+          alter table public.stylenow_state enable row level security;
+        end if;
+        foreach r in array array['anon', 'authenticated'] loop
+          if exists (select 1 from pg_roles where rolname = r) then
+            execute format('revoke all on public.stylenow_records, public.stylenow_backups from %I', r);
+            if to_regclass('public.stylenow_state') is not null then
+              execute format('revoke all on public.stylenow_state from %I', r);
+            end if;
+          end if;
+        end loop;
+      end $$;`);
+  } catch (e) {
+    console.error(
+      '[stylenow] could not lock the data tables against the public API key — run db/supabase/schema.sql in the database now:',
+      (e as Error).message,
+    );
+  }
+
   // One writer per database. The lock lives as long as this connection does.
   const lockClient = await pool.connect();
   const { rows: lr } = await lockClient.query('select pg_try_advisory_lock($1) as ok', [LOCK_KEY]);

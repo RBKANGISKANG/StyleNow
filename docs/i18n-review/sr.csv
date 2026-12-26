@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kod vaučera","","",""
 "acc_signin","Sign in","Prijavi se","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Prihvatam Uslove korišćenja i Politiku privatnosti (obavezno)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demo sesija — pravi OAuth se aktivira kad se provajder uključi u Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demo sesija — ne koristi se pravi nalog; sve ostaje na ovom uređaju.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Skoro gotovo — potvrdi link koji smo ti upravo poslali mejlom, pa se prijavi.","","",""
 "acc_consents","Privacy & consents","Privatnost i saglasnosti","","",""
 "acc_export","Download my data (JSON)","Preuzmi moje podatke (JSON)","","",""

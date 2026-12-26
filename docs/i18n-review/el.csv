@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Κωδικός κουπονιού","","",""
 "acc_signin","Sign in","Σύνδεση","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Αποδέχομαι τους Όρους Χρήσης και την Πολιτική Απορρήτου (απαιτείται)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Δοκιμαστική συνεδρία — το πραγματικό OAuth ενεργοποιείται μόλις ενεργοποιηθεί ο πάροχος στο Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Δοκιμαστική συνεδρία — δεν χρησιμοποιείται πραγματικός λογαριασμός· όλα μένουν σε αυτή τη συσκευή.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Σχεδόν έτοιμο — επιβεβαίωσε τον σύνδεσμο που μόλις σου στείλαμε με email και μετά συνδέσου.","","",""
 "acc_consents","Privacy & consents","Απόρρητο & συναινέσεις","","",""
 "acc_export","Download my data (JSON)","Λήψη των δεδομένων μου (JSON)","","",""

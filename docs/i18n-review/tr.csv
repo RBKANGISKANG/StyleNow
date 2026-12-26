@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kupon kodu","","",""
 "acc_signin","Sign in","Giriş yap","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Kullanım Koşulları’nı ve Gizlilik Politikası’nı kabul ediyorum (zorunlu)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demo oturumu — gerçek OAuth, sağlayıcı Supabase’de etkinleştirilince devreye girer.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demo oturumu — gerçek bir hesap kullanılmaz; her şey bu cihazda kalır.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Neredeyse bitti — az önce e-postayla gönderdiğimiz bağlantıyı onayla, sonra giriş yap.","","",""
 "acc_consents","Privacy & consents","Gizlilik ve onaylar","","",""
 "acc_export","Download my data (JSON)","Verilerimi indir (JSON)","","",""

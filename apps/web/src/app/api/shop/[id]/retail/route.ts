@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * The shelf, priced for the till. This lived only in the browser's own store
- * until now — syncConfig no-ops outside Supabase mode, so on a plain server
+ * until now, so on a server
  * deployment the shelf a shop saved on one tablet never reached the process
  * that actually prices a sale (addRetail runs against this same server-side
  * list), and a second tablet could never see it either.

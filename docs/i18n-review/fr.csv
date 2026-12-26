@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Code promo","","",""
 "acc_signin","Sign in","Se connecter","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","J’accepte les Conditions d’utilisation et la Politique de confidentialité (obligatoire)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Session de démo — l’OAuth réel s’active une fois le fournisseur activé dans Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Session de démo — aucun compte réel n’est utilisé ; tout reste sur cet appareil.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Presque fini — confirme le lien que nous venons de t’envoyer par e-mail, puis connecte-toi.","","",""
 "acc_consents","Privacy & consents","Confidentialité et consentements","","",""
 "acc_export","Download my data (JSON)","Télécharger mes données (JSON)","","",""

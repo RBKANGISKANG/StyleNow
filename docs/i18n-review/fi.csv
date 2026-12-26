@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kuponkikoodi","","",""
 "acc_signin","Sign in","Kirjaudu sisään","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Hyväksyn käyttöehdot ja tietosuojakäytännön (pakollinen)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demoistunto – oikea OAuth aktivoituu, kun palveluntarjoaja on otettu käyttöön Supabasessa.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demoistunto – oikeaa tiliä ei käytetä; kaikki pysyy tällä laitteella.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Melkein valmista – vahvista juuri sähköpostitse lähettämämme linkki ja kirjaudu sitten sisään.","","",""
 "acc_consents","Privacy & consents","Tietosuoja ja suostumukset","","",""
 "acc_export","Download my data (JSON)","Lataa tietoni (JSON)","","",""

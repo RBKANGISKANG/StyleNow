@@ -1,14 +1,16 @@
 /**
  * Database check: run with `npm run db:check`.
  *
- * 1. Schema drift — every table, column and RPC the Supabase transport
- *    (apps/web/src/lib/supabase-backend.ts) touches must exist in
- *    db/supabase/schema.sql.
+ * 1. Schema — every table the server's storage
+ *    (apps/web/src/lib/server-persistence.ts) uses must exist in
+ *    db/supabase/schema.sql with row-level security on, and nothing in that
+ *    file may open a table to the database's public key.
  * 2. Data integrity — the engine's invariants over every booking and gift
  *    card, on the seeded demo data and again after a simulated busy day of
  *    holds, confirmations, cancellations, no-shows and completions.
  * 3. Live database (only when DATABASE_URL is set and psql is installed) —
- *    db/checks.sql, the same rules in SQL, against the real Postgres.
+ *    db/checks.sql against the real Postgres: nothing reachable with the
+ *    public key, the server's state present and backed up, bookings sane.
  *
  * Exits non-zero on any failure, so it can gate CI.
  */
@@ -35,51 +37,34 @@ const fail = (label: string) => {
 // 1. schema drift
 // ---------------------------------------------------------------------------
 function schemaCheck(): void {
-  console.log('Schema (db/supabase/schema.sql vs supabase-backend.ts)');
-  const sql = fs.readFileSync(path.join(root, 'db/supabase/schema.sql'), 'utf8');
-  const code = fs.readFileSync(path.join(root, 'apps/web/src/lib/supabase-backend.ts'), 'utf8');
+  console.log('Schema (db/supabase/schema.sql vs the server\'s storage)');
+  const sql = fs.readFileSync(path.join(root, 'db/supabase/schema.sql'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '') // the optional, commented-out clean-up block
+    .replace(/--.*$/gm, '');
+  const code = fs.readFileSync(path.join(root, 'apps/web/src/lib/server-persistence.ts'), 'utf8');
 
-  const tables = new Map<string, Set<string>>();
-  for (const m of sql.matchAll(/create table if not exists public\.(\w+)\s*\(([\s\S]*?)\n\);/gi)) {
-    const cols = new Set<string>();
-    for (const line of m[2].split('\n')) {
-      const c = line.trim().match(/^([a-z_][a-z0-9_]*)\s+(?!key\b)/i);
-      if (c && !/^(constraint|primary|unique|check|foreign|exclude)$/i.test(c[1])) cols.add(c[1]);
-    }
-    tables.set(m[1], cols);
+  // Every table the server reads or writes is created here with row-level
+  // security on — and the server switches it on itself at start-up too.
+  const tables = new Set([...code.matchAll(/public\.(stylenow_\w+)/g)].map((m) => m[1]));
+  for (const t of tables) {
+    if (!new RegExp(`create table if not exists public\\.${t}\\b`, 'i').test(sql)) {
+      fail(`table "${t}" is used by the server but not defined in schema.sql`);
+    } else if (!new RegExp(`alter table public\\.${t} enable row level security`, 'i').test(sql)) {
+      fail(`${t}: schema.sql does not switch row-level security on`);
+    } else if (!new RegExp(`alter table public\\.${t} enable row level security`, 'i').test(code)) {
+      fail(`${t}: the server does not switch row-level security on at start-up`);
+    } else ok(`${t} (row-level security on, in schema.sql and at start-up)`);
   }
-  for (const m of sql.matchAll(/alter table (?:if exists )?public\.(\w+)\s+add column (?:if not exists )?(\w+)/gi)) {
-    tables.get(m[1])?.add(m[2]);
-  }
-  const functions = new Set([...sql.matchAll(/create (?:or replace )?function public\.(\w+)/gi)].map((m) => m[1]));
 
-  // Each `.from('t')` chain up to the end of its statement: the columns it filters, orders and selects.
-  for (const m of code.matchAll(/\.from\('(\w+)'\)([\s\S]*?)(?=;|\n\s*\n|\.from\(|\.rpc\()/g)) {
-    const [, table, chain] = m;
-    const cols = tables.get(table);
-    if (!cols) {
-      fail(`table "${table}" is used by the app but not defined in schema.sql`);
-      continue;
-    }
-    const used = new Set<string>();
-    for (const c of chain.matchAll(/\.(?:eq|neq|gt|gte|lt|lte|in|is|order|like|ilike|contains)\('(\w+)'/g)) used.add(c[1]);
-    for (const s of chain.matchAll(/\.select\('([^']*)'/g)) {
-      for (const part of s[1].split(',')) {
-        const name = part.trim().split(/[\s:(]/)[0];
-        if (name && name !== '*' && name !== 'count') used.add(name);
-      }
-    }
-    const missing = [...used].filter((c) => !cols.has(c));
-    if (missing.length) fail(`${table}: columns used by the app but missing in schema.sql: ${missing.join(', ')}`);
-    else ok(`${table}${used.size ? ` (${[...used].join(', ')})` : ''}`);
-  }
-  for (const m of new Set([...code.matchAll(/\.rpc\('(\w+)'/g)].map((x) => x[1]))) {
-    if (functions.has(m)) ok(`rpc ${m}()`);
-    else fail(`rpc ${m}() is called by the app but not defined in schema.sql`);
-  }
-  if (!/exclude using gist \(staff_id with =, during with &&\)/i.test(sql)) {
-    fail('staff_occupancy lost its EXCLUDE constraint — double bookings would no longer be impossible');
-  } else ok('staff_occupancy keeps the no-double-booking EXCLUDE constraint');
+  // Only the server talks to the database. A policy or a grant would open a
+  // table to the project's public key again; so would a browser database client.
+  if (/create\s+policy/i.test(sql)) fail('schema.sql creates a policy — tables must stay closed to the public key');
+  else ok('schema.sql creates no policy');
+  if (/grant\s[^;]*\bto\s+[^;]*\b(anon|authenticated|public)\b/i.test(sql)) fail('schema.sql grants rights to a public role');
+  else ok('schema.sql grants nothing to the public roles');
+  const deps = JSON.parse(fs.readFileSync(path.join(root, 'apps/web/package.json'), 'utf8')).dependencies ?? {};
+  if (Object.keys(deps).some((d) => d.startsWith('@supabase/'))) fail('apps/web depends on a Supabase browser client — the browser must not talk to the database');
+  else ok('the web app has no browser database client');
 }
 
 // ---------------------------------------------------------------------------

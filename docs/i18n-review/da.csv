@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Rabatkode","","",""
 "acc_signin","Sign in","Log ind","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Jeg accepterer vilkårene for brug og privatlivspolitikken (påkrævet)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Demosession – ægte OAuth aktiveres, når udbyderen er slået til i Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Demosession – der bruges ingen rigtig konto; alt bliver på denne enhed.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Næsten færdig – bekræft linket, vi lige har sendt dig på e-mail, og log så ind.","","",""
 "acc_consents","Privacy & consents","Privatliv og samtykker","","",""
 "acc_export","Download my data (JSON)","Download mine data (JSON)","","",""

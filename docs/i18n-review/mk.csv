@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Код на ваучер","","",""
 "acc_signin","Sign in","Најави се","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Ги прифаќам Условите за користење и Политиката за приватност (задолжително)","","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Демо сесија — вистинскиот OAuth се активира кога давателот ќе се вклучи во Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Демо сесија — не се користи вистинска сметка; сè останува на овој уред.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Скоро готово — потврди ја врската што штотуку ти ја испративме по е-пошта, па најави се.","","",""
 "acc_consents","Privacy & consents","Приватност и согласности","","",""
 "acc_export","Download my data (JSON)","Преземи ги моите податоци (JSON)","","",""

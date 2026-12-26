@@ -283,7 +283,7 @@
 "voucher_label","Voucher code","Kód poukazu","","",""
 "acc_signin","Sign in","Přihlásit se","","",""
 "acc_terms","I accept the Terms of Service and Privacy Policy (required)","Souhlasím s Obchodními podmínkami a Zásadami ochrany osobních údajů (povinné)","acc_terms: standard terms 'Obchodní podmínky' and 'Zásady ochrany osobních údajů'","",""
-"acc_social_hint_demo","Demo session — real OAuth activates once the provider is enabled in Supabase.","Ukázková relace — skutečné OAuth se aktivuje, až bude poskytovatel povolen v Supabase.","","",""
+"acc_social_hint_demo","Demo session — no real account is used; everything stays on this device.","Ukázková relace — nepoužívá se žádný skutečný účet; vše zůstává v tomto zařízení.","","",""
 "acc_check_inbox","Almost there — confirm the link we just emailed you, then sign in.","Skoro hotovo — potvrď odkaz, který jsme ti právě poslali e-mailem, a pak se přihlas.","","",""
 "acc_consents","Privacy & consents","Soukromí a souhlasy","","",""
 "acc_export","Download my data (JSON)","Stáhnout moje data (JSON)","","",""
