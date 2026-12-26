@@ -1,0 +1,6 @@
+:HL["/StyleNow/_next/static/css/066f06e79e555611.css","style"]
+:HL["https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Inter:wght@400;500;600;700;800&display=swap","style"]
+3:[["children",{"s":"__PAGE__","h":160}]]
+2:[["children",{"s":"hr","h":96,"c":"$Q3"}]]
+1:[["children",{"s":"dashboard","h":96,"c":"$Q2"}]]
+0:{"b":"pbpqc9hF6Q8znz1rtdpBn","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
