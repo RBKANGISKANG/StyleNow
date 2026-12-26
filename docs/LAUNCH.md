@@ -102,7 +102,7 @@ Both need hardware, contracts and certification (Germany: TSE under the KassenSi
 - the "Paid cash" button, the cash book and "Sell a gift card at the counter" are gone, and the server refuses them (`cash_off`);
 - gift cards and company orders need an online payment;
 - prepaid cards (5er-Karte) are not sold, because they can only be paid at the salon so far. Cards already sold stay valid;
-- a finished visit is marked "Complete" without saying how the rest was paid. Online booking and online payment are unchanged.
+- a finished visit is marked "Complete". Only money paid online counts as paid; the daily summary and the revenue page list the rest "For the salon's own till". Commission is unchanged. Online booking and online payment are unchanged.
 
 Entries made earlier stay stored and come back when the switch is turned on. Ask a tax adviser before turning it on. Salons in other countries are not affected.
 

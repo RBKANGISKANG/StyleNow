@@ -195,7 +195,7 @@ export function buildXRechnung(input: XRechnungInput): string {
     <cbc:PaymentMeansCode>68</cbc:PaymentMeansCode>
   </cac:PaymentMeans>
   <cac:PaymentTerms>
-    <cbc:Note>Zahlbar sofort ohne Abzug.</cbc:Note>
+    <cbc:Note>${prepaid < input.totalCents ? 'Der offene Betrag wird direkt im Salon bezahlt.' : 'Zahlbar sofort ohne Abzug.'}</cbc:Note>
   </cac:PaymentTerms>
 ${allowanceXml}
   <cac:TaxTotal>

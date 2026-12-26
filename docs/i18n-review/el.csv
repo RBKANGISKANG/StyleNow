@@ -358,3 +358,5 @@
 "adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Ανενεργό: τα γερμανικά καταστήματα καταγράφουν τα μετρητά στη δική τους ταμειακή μηχανή. Οι online κρατήσεις και πληρωμές λειτουργούν κανονικά.","","",""
 "cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Οι πληρωμές με μετρητά και οι δωροκάρτες που πωλούνται στο ταμείο καταγράφονται στη δική σου ταμειακή μηχανή. Οι online κρατήσεις και πληρωμές γίνονται κανονικά μέσω StyleNow.","","",""
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Προς το παρόν δεν πωλούνται: αυτές οι κάρτες δεν μπορούν ακόμη να πληρωθούν online. Όσες έχουν ήδη πωληθεί παραμένουν σε ισχύ.","","",""
+"pm_own_till","For the salon’s own till","Για την ταμειακή μηχανή του καταστήματος","","",""
+"zb_online","Paid online","Πληρώθηκε online","","",""

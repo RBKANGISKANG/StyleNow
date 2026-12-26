@@ -358,3 +358,5 @@
 "adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Slökkt: þýskar stofur skrá reiðufé í eigin afgreiðslukassa. Netbókanir og netgreiðslur virka eins og venjulega.","","",""
 "cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Greiðslur með reiðufé og gjafakort seld við afgreiðsluborðið eiga heima í eigin afgreiðslukassa stofunnar. Netbókanir og netgreiðslur fara í gegnum StyleNow eins og venjulega.","","",""
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Ekki til sölu í augnablikinu: ekki er enn hægt að greiða þessi kort á netinu. Kort sem þegar hafa selst gilda áfram.","","",""
+"pm_own_till","For the salon’s own till","Í eigin afgreiðslukassa stofunnar","","",""
+"zb_online","Paid online","Greitt á netinu","","",""

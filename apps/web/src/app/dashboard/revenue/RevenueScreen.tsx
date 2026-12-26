@@ -241,17 +241,22 @@ function RevenueTab({ shopId }: { shopId: string }) {
             </div>
           </section>
 
-          {report.byMethod.length > 0 && (
+          {(report.byMethod.length > 0 || (report.ownTill?.count ?? 0) > 0) && (
             <section className="section">
               <h2>{t('rev_by_method')}</h2>
               <div className="panel">
                 <Ranked
-                  rows={report.byMethod.map((m) => ({
-                    key: m.method,
-                    label: `${METHOD_ICON[m.method] ?? '💳'} ${t(`pm_${m.method}` as MsgKey)}`,
-                    count: m.count,
-                    cents: m.revenueCents,
-                  }))}
+                  rows={[
+                    ...report.byMethod.map((m) => ({
+                      key: m.method as string,
+                      label: `${METHOD_ICON[m.method] ?? '💳'} ${t(`pm_${m.method}` as MsgKey)}`,
+                      count: m.count,
+                      cents: m.revenueCents,
+                    })),
+                    ...(report.ownTill?.count
+                      ? [{ key: 'own_till', label: `🏪 ${t('pm_own_till')}`, count: report.ownTill.count, cents: report.ownTill.revenueCents }]
+                      : []),
+                  ].sort((a, b) => b.cents - a.cents)}
                   countLabel={t('rev_bookings')}
                 />
               </div>

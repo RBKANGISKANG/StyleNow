@@ -1,6 +1,6 @@
 // Cash functions of German salons: off by default, refused by the server, gone from the screens —
 // and back again when the platform owner switches them on.
-import { BASE, OWNER, SHOP, admin, book, browser, call, check, finish, own, pageAs, stamp, today } from './lib.mjs';
+import { BASE, OWNER, SHOP, admin, book, browser, call, check, finish, inDays, own, pageAs, stamp, today } from './lib.mjs';
 
 const guest = `dev-e2e-cash-${stamp}`;
 await own(OWNER, SHOP.id);
@@ -30,6 +30,11 @@ check('off: a prepaid card cannot be bought "at the salon"', Boolean(offer?.id) 
 const visit = await book(guest, SHOP.id, SHOP.service, { guestName: `Cash ${stamp}` }, 40);
 const done = await call(OWNER, `/api/shop/${SHOP.id}/bookings/${visit.id}/status`, 'POST', { status: 'completed', settledBy: 'cash' });
 check('off: the visit still completes', done.ok && done.j.status === 'completed', JSON.stringify(done.j));
+const mine = (await call(guest, `/api/me/bookings?deviceId=${guest}`)).j.bookings?.find((x) => x.id === visit.id);
+check('off: a visit paid at the salon is completed but not marked as paid', mine?.status === 'completed' && mine.paidCents === 0, JSON.stringify({ s: mine?.status, p: mine?.paidCents }));
+const visitDay = inDays(visit.day);
+const z = (await call(OWNER, `/api/shop/${SHOP.id}/revenue?close=${visitDay}`)).j;
+check('off: the daily summary puts it in the salon’s own till', z.ownTillCents === mine?.totalCents && z.byMethod?.length === 0 && z.completedCount === 1, JSON.stringify(z));
 
 const b = await browser();
 const { page, errors } = await pageAs(b, OWNER);

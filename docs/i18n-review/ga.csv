@@ -358,3 +358,5 @@
 "adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","As: taifeadann salóin Ghearmánacha airgead tirim ina scipéad féin. Oibríonn áirithintí agus íocaíochtaí ar líne mar is gnách.","","",""
 "cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Baineann íocaíochtaí airgid thirim agus cártaí bronntanais a dhíoltar ag an gcuntar le scipéad do shalóin féin. Téann áirithintí agus íocaíochtaí ar líne trí StyleNow mar is gnách.","","",""
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Níl siad ar díol faoi láthair: ní féidir íoc as na cártaí seo ar líne go fóill. Fanann cártaí a díoladh cheana bailí.","","",""
+"pm_own_till","For the salon’s own till","Do scipéad an tsalóin féin","","",""
+"zb_online","Paid online","Íoctha ar líne","","",""

@@ -50,6 +50,9 @@ export function DayClose({ shopId, iso, onClose }: { shopId: string; iso: string
     };
   }, [onClose]);
 
+  // Cash functions off: only online money counts as received here.
+  const ownTill = report !== null && report.ownTillCents != null;
+
   return (
     <div className="rc-backdrop" onClick={onClose}>
       <div className="rc-sheet" role="dialog" aria-modal="true" aria-label={t('zb_title')} ref={sheetRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
@@ -114,17 +117,28 @@ export function DayClose({ shopId, iso, onClose }: { shopId: string; iso: string
               </tbody>
               <tfoot>
                 <tr className="rc-total">
-                  <td>{t('zb_net_take')}</td>
+                  <td>{t(ownTill ? 'zb_online' : 'zb_net_take')}</td>
                   <td className="num">
-                    {money(report.grossCents + report.tipsCents + report.feesCents - report.refundedCents, lang)}
+                    {money(
+                      ownTill
+                        ? report.byMethod.reduce((n, m) => n + m.cents, 0)
+                        : report.grossCents + report.tipsCents + report.feesCents - report.refundedCents,
+                      lang,
+                    )}
                   </td>
                 </tr>
+                {ownTill && (
+                  <tr className="rc-sub">
+                    <td>{t('pm_own_till')}</td>
+                    <td className="num">{money(report.ownTillCents ?? 0, lang)}</td>
+                  </tr>
+                )}
               </tfoot>
             </table>
 
             {report.byMethod.length > 0 && (
               <>
-                <p className="rc-note" style={{ marginBottom: 4 }}>{t('zb_by_method')}</p>
+                <p className="rc-note" style={{ marginBottom: 4 }}>{t(ownTill ? 'rev_by_method' : 'zb_by_method')}</p>
                 <table className="rc-lines">
                   <tbody>
                     {report.byMethod.map((m) => (

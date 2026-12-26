@@ -3285,6 +3285,25 @@ if (walkInShop()) {
   setBookingStatus(de.id, a, 'completed', 'cash');
   assert.equal(getBooking(a)!.status, 'completed', 'the visit still completes');
   assert.equal(getBooking(a)!.settledBy, undefined, '…without a cash record');
+  const va = getBooking(a)!;
+  assert.equal(va.paidCents, 0, 'nothing was paid online, so nothing is marked as paid');
+  assert.ok(va.commission, 'the commission is fixed as always');
+  const day = isoDateOf(va.startsAt);
+  const z = dayCloseReport(de.id, day);
+  assert.ok(z.ownTillCents! >= va.quote.totalCents && z.completedCount >= 1, 'the visit counts, its money belongs in the own till');
+  assert.ok(!z.byMethod.some((m) => m.method === 'at_salon'), 'the summary does not claim money received at the salon');
+  assert.equal(z.byMethod.reduce((n, m) => n + m.cents, 0) + z.ownTillCents!, z.grossCents, 'online + own till = all visits');
+  const r = revenueReport(de.id, day, day);
+  assert.ok(!r.byMethod.some((m) => m.method === 'at_salon') && r.ownTill!.revenueCents >= va.quote.totalCents);
+  // Deposit online, the rest and a shampoo at the salon: only the deposit is paid.
+  const old = { quote: va.quote, payment: va.payment, paidCents: va.paidCents, retail: va.retail };
+  Object.assign(va, { quote: { ...va.quote, totalCents: 5000, depositCents: 1000 }, payment: online, paidCents: 1000, retail: [{ itemId: 'x', name: 'Shampoo', priceCents: 1500, qty: 1 }] });
+  const zd = dayCloseReport(de.id, day);
+  assert.equal(zd.byMethod.find((m) => m.method === 'card')!.cents - (z.byMethod.find((m) => m.method === 'card')?.cents ?? 0), 1000);
+  // Paid in full online, shampoo bought on the day: the shampoo was not paid online.
+  va.quote = { ...va.quote, depositCents: 0 };
+  assert.equal(dayCloseReport(de.id, day).byMethod.find((m) => m.method === 'card')!.cents - (z.byMethod.find((m) => m.method === 'card')?.cents ?? 0), 3500);
+  Object.assign(va, old);
 
   // A salon in another country keeps them.
   const appAt = S.submitShopApplication('dev-cash-at', { business: { displayName: 'Wien Test', country: 'AT' }, services: [], locations: [] });
@@ -3296,6 +3315,7 @@ if (walkInShop()) {
   const b = visit('dev-cash-off-2');
   setBookingStatus(de.id, b, 'completed', 'cash');
   assert.equal(getBooking(b)!.settledBy, 'cash', 'switched on, everything is back');
+  assert.equal(dayCloseReport(de.id, isoDateOf(getBooking(b)!.startsAt)).ownTillCents, null);
   deleteCashEntry(de.id, iso, kept.id);
 }
 

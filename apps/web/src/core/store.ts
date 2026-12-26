@@ -4506,9 +4506,12 @@ export function setBookingStatus(
     if (b.status !== 'confirmed' && b.status !== 'completed') throw new Error('not_completable');
     b.status = 'completed';
     b.completedAt = Date.now();
-    b.paidCents = b.quote.totalCents;
-    // the visit still completes; only the cash record is left out
-    if (settledBy && (settledBy !== 'cash' || cashFunctionsOn(shopId))) b.settledBy = settledBy;
+    // Without cash functions the visit completes, but what changed hands at the
+    // salon is not ours to record: paidCents stays what was paid online.
+    if (cashFunctionsOn(shopId)) {
+      b.paidCents = b.quote.totalCents;
+      if (settledBy) b.settledBy = settledBy;
+    }
     accrueCommission(b);
     creditReferral(b);
     persist();
@@ -5883,6 +5886,8 @@ export interface RevenueReport {
   byStaff: Array<{ id: string; name: string; count: number; revenueCents: number }>;
   /** how customers chose to pay — bookings with no online payment settle at the salon */
   byMethod: Array<{ method: PaymentMethod; count: number; revenueCents: number }>;
+  /** cash functions off: what was not paid online and belongs in the salon's own till; null = part of byMethod */
+  ownTill: { count: number; revenueCents: number } | null;
 }
 
 /**
@@ -6012,6 +6017,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
     byService: [],
     byStaff: [],
     byMethod: [],
+    ownTill: null,
   };
   if (!shop) return empty;
 
@@ -6024,6 +6030,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
   const byService = new Map<string, { count: number; revenueCents: number }>();
   const byStaff = new Map<string, { count: number; revenueCents: number }>();
   const byMethod = new Map<PaymentMethod, { count: number; revenueCents: number }>();
+  const ownTill = cashFunctionsOn(shopId) ? null : { count: 0, revenueCents: 0 };
 
   let walkInCents = 0;
   let bookedCents = 0;
@@ -6043,8 +6050,15 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
       const staff = byStaff.get(b.staffId) ?? { count: 0, revenueCents: 0 };
       byStaff.set(b.staffId, { count: staff.count + 1, revenueCents: staff.revenueCents + b.quote.totalCents });
       const method = b.payment?.method ?? 'at_salon';
-      const pm = byMethod.get(method) ?? { count: 0, revenueCents: 0 };
-      byMethod.set(method, { count: pm.count + 1, revenueCents: pm.revenueCents + b.quote.totalCents });
+      const viaMethod = ownTill ? onlinePartCents(b) : b.quote.totalCents;
+      if (ownTill && viaMethod < b.quote.totalCents) {
+        ownTill.count += 1;
+        ownTill.revenueCents += b.quote.totalCents - viaMethod;
+      }
+      if (!ownTill || viaMethod > 0) {
+        const pm = byMethod.get(method) ?? { count: 0, revenueCents: 0 };
+        byMethod.set(method, { count: pm.count + 1, revenueCents: pm.revenueCents + viaMethod });
+      }
       // A basket's total is split across its services by list price, so a
       // two-service booking doesn't credit both with the whole ticket.
       const prices = b.serviceIds.map((id) => serviceOf(shop, id)?.basePriceCents ?? 0);
@@ -6092,6 +6106,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
     byMethod: [...byMethod.entries()]
       .map(([method, v]) => ({ method, ...v }))
       .sort((a, b) => b.revenueCents - a.revenueCents),
+    ownTill,
   };
 }
 
@@ -6120,6 +6135,8 @@ export interface DayCloseReport {
   feesCents: number;
   refundedCents: number;
   byMethod: Array<{ method: PaymentMethod; count: number; cents: number }>;
+  /** cash functions off: byMethod holds only what was paid online, this the rest (without tips); null = cash is recorded here */
+  ownTillCents: number | null;
   /** all checklists ticked off? null = the shop has none configured */
   checklistsComplete: boolean | null;
 }
@@ -6140,6 +6157,7 @@ export function dayCloseReport(shopId: string, isoDate: string): DayCloseReport 
     feesCents: 0,
     refundedCents: 0,
     byMethod: [],
+    ownTillCents: cashFunctionsOn(shopId) ? null : 0,
     checklistsComplete: null,
   };
   if (!shop) return report;
@@ -6159,8 +6177,14 @@ export function dayCloseReport(shopId: string, isoDate: string): DayCloseReport 
       report.vatCents += b.quote.vatCents;
       report.tipsCents += b.tipCents ?? 0;
       const method = b.payment?.method ?? 'at_salon';
+      let cents = b.quote.totalCents + (b.tipCents ?? 0);
+      if (report.ownTillCents !== null) {
+        cents = onlinePartCents(b);
+        report.ownTillCents += b.quote.totalCents - cents;
+        if (cents === 0) continue;
+      }
       const row = byMethod.get(method) ?? { count: 0, cents: 0 };
-      byMethod.set(method, { count: row.count + 1, cents: row.cents + b.quote.totalCents + (b.tipCents ?? 0) });
+      byMethod.set(method, { count: row.count + 1, cents: row.cents + cents });
     } else if (b.status === 'no_show') {
       report.noShowCount += 1;
       report.feesCents += b.cancellation?.feeCents ?? 0;
@@ -6803,6 +6827,18 @@ export function setGermanCash(on: boolean): void {
  */
 export function cashFunctionsOn(shopId: string): boolean {
   return state.platform.germanCash || shopCountry(shopId) !== 'DE';
+}
+
+/**
+ * The part of a visit that was paid online. Worked out from the booking, not
+ * read from paidCents: a visit completed with cash functions on is marked paid
+ * in full. Products sold on the day are never part of the online payment.
+ */
+function onlinePartCents(b: Booking): number {
+  if (!b.payment || b.payment.method === 'at_salon') return 0;
+  const shelf = (b.retail ?? []).reduce((n, l) => n + l.priceCents * l.qty, 0);
+  const online = b.quote.depositCents > 0 ? b.quote.depositCents : b.quote.totalCents - shelf;
+  return Math.min(Math.max(online, 0), b.quote.totalCents);
 }
 
 /** A sale with no online payment behind it is a sale at the counter, i.e. cash. */

@@ -358,3 +358,5 @@
 "adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Mitfi: is-saluni Ġermaniżi jirreġistraw il-flus kontanti fil-kaxxa tagħhom stess. L-ibbukkjar u l-ħlas online jaħdmu bħas-soltu.","","",""
 "cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Il-ħlasijiet fi flus kontanti u l-gift cards mibjugħa fuq il-bank imorru fil-kaxxa tas-salon tiegħek stess. L-ibbukkjar u l-ħlasijiet online jgħaddu minn StyleNow bħas-soltu.","","",""
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Bħalissa mhumiex għall-bejgħ: dawn il-karti għadhom ma jistgħux jitħallsu online. Il-karti diġà mibjugħa jibqgħu validi.","","",""
+"pm_own_till","For the salon’s own till","Għall-kaxxa tas-salon stess","","",""
+"zb_online","Paid online","Imħallas online","","",""

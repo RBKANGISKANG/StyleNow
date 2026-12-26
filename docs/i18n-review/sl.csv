@@ -358,3 +358,5 @@
 "adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Izklopljeno: nemški saloni gotovino beležijo v svoji blagajni. Spletne rezervacije in plačila delujejo kot običajno.","","",""
 "cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Gotovinska plačila in darilne kartice, prodane na pultu, sodijo v blagajno salona. Spletne rezervacije in plačila potekajo prek StyleNow kot običajno.","","",""
 "pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Trenutno niso v prodaji: teh kartic še ni mogoče plačati prek spleta. Že prodane kartice ostanejo veljavne.","","",""
+"pm_own_till","For the salon’s own till","Za blagajno salona","","",""
+"zb_online","Paid online","Plačano prek spleta","","",""
