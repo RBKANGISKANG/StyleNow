@@ -401,7 +401,10 @@ export default function BookingsPage() {
                         refundedCents: b.refundedCents,
                         tipCents: b.tipCents,
                         staffName: b.staffName,
-                        paidVia: b.payment?.label ?? null,
+                        paidVia:
+                          b.payment && b.paidCents > 0
+                            ? b.payment.label + (b.paidCents < b.totalCents && !b.cancellation ? ` · ${money(b.paidCents, lang)}` : '')
+                            : null,
                       })
                     }
                   >

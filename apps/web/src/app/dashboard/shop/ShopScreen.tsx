@@ -75,6 +75,7 @@ import {
   apiColourServicesThisWeek,
   type ShopClosure,
 } from '@/lib/api';
+import { useCashOn } from '@/lib/use-cash';
 import type { ChecklistTemplate as ChecklistTemplateT, PackageOffer as PackageOfferT, StockItem as StockItemT, RetailItem as RetailItemT } from '@/core/store';
 import { weekdayShort, money } from '@/lib/format';
 import { fileToLogoDataUrl } from '@/lib/image';
@@ -1021,6 +1022,7 @@ function PackagesPanel({
   onChanged: (msg: string) => void;
 }) {
   const { t, lang } = useI18n();
+  const cashOn = useCashOn(shopId);
   const [offers, setOffers] = useState<PackageOfferT[]>([]);
   const [liability, setLiability] = useState<{ soldCount: number; outstandingUses: number; outstandingCents: number } | null>(null);
   const [svcId, setSvcId] = useState(services[0]?.id ?? '');
@@ -1040,6 +1042,7 @@ function PackagesPanel({
   return (
     <div className="panel">
       <p style={{ fontSize: '0.8rem', color: 'var(--ink-soft)', marginBottom: 10 }}>{t('pk_hint')}</p>
+      {cashOn === false && <p className="pk-off" style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: 10 }}>⏸ {t('pk_cash_off')}</p>}
       {offers.map((o) => (
         <div className="wi-row" key={o.id}>
           <span className="wi-name">{o.count}× {nameOf(o.serviceId)}</span>

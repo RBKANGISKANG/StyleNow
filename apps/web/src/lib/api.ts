@@ -2979,13 +2979,13 @@ export async function apiAdminDecide(id: string, action: 'approve' | 'reject', r
   return action === 'approve' ? store.approveApplication(id) : store.rejectApplication(id, reason ?? '');
 }
 
-export async function apiAdminSettings(): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
+export async function apiAdminSettings(): Promise<store.PlatformSettings> {
   if (backendMode() === 'server') return (await adminFetch('/api/admin/settings')).settings;
   return store.platformSettings();
 }
 
 /** Platform switch: a business's own customers stay commission-free however they book later. */
-export async function apiAdminSetOwnCustomersFree(on: boolean): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
+export async function apiAdminSetOwnCustomersFree(on: boolean): Promise<store.PlatformSettings> {
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { ownCustomersFree: on })).settings;
   }
@@ -2993,7 +2993,16 @@ export async function apiAdminSetOwnCustomersFree(on: boolean): Promise<{ requir
   return store.platformSettings();
 }
 
-export async function apiAdminSetRequireApproval(on: boolean): Promise<{ requireApproval: boolean; ownCustomersFree: boolean }> {
+/** Platform switch: may German salons use the cash functions (needs a tax adviser's OK first)? */
+export async function apiAdminSetGermanCash(on: boolean): Promise<store.PlatformSettings> {
+  if (backendMode() === 'server') {
+    return (await adminFetch('/api/admin/settings', 'PATCH', { germanCash: on })).settings;
+  }
+  store.setGermanCash(on);
+  return store.platformSettings();
+}
+
+export async function apiAdminSetRequireApproval(on: boolean): Promise<store.PlatformSettings> {
   if (backendMode() === 'server') {
     return (await adminFetch('/api/admin/settings', 'PATCH', { requireApproval: on })).settings;
   }
@@ -3149,6 +3158,12 @@ export async function apiRevokeStaffLogin(shopId: string, email: string): Promis
 export async function apiShopCountry(shopId: string): Promise<string> {
   if (backendMode() === 'server') return (await getJson(`/api/shop/${shopId}/public`))?.country ?? 'DE';
   return store.shopCountry(shopId);
+}
+
+/** May this salon record cash in StyleNow? When in doubt: no. */
+export async function apiCashFunctionsOn(shopId: string): Promise<boolean> {
+  if (backendMode() === 'server') return (await getJson(`/api/shop/${shopId}/public`))?.cash === true;
+  return store.cashFunctionsOn(shopId);
 }
 
 // ---- salon invites salon ----------------------------------------------------------

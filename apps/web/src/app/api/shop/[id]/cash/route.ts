@@ -39,6 +39,10 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
   const iso = req.nextUrl.searchParams.get('iso');
   const entryId = req.nextUrl.searchParams.get('entryId');
   if (!iso || !ISO.test(iso) || !entryId) return badRequest();
-  deleteCashEntry(params.id, iso, entryId);
-  return NextResponse.json({ ok: true });
+  try {
+    deleteCashEntry(params.id, iso, entryId);
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return fail(e);
+  }
 }

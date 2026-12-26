@@ -531,7 +531,7 @@ interface State {
   bonusFreeMonths: Map<string, number>; // shopId → extra commission-free months earned
   pausedShops: Set<string>; // taken off search and booking by the platform
   shopLiveSince: Map<string, string>; // shopId → ISO date it went live (the commission-free months start here)
-  platform: { requireApproval: boolean; ownCustomersFree: boolean };
+  platform: PlatformSettings;
   pushSubs: PushSub[]; // phones and browsers that asked for notifications
   pushVapid: { publicKey: string; privateKey: string } | null; // web-push server keys, made once
   customServices: Map<string, SeedService[]>; // shopId → services the shop added
@@ -642,7 +642,7 @@ const state: State =
     bonusFreeMonths: new Map(),
     pausedShops: new Set(),
     shopLiveSince: new Map(),
-    platform: { requireApproval: false, ownCustomersFree: true },
+    platform: { requireApproval: false, ownCustomersFree: true, germanCash: false },
     pushSubs: [],
     pushVapid: null,
     customServices: new Map(),
@@ -867,7 +867,7 @@ function restoreSnapshot(raw: string | null): void {
         bonusFreeMonths?: Array<[string, number]>;
         pausedShops?: string[];
         shopLiveSince?: Array<[string, string]>;
-        platform?: { requireApproval?: boolean; ownCustomersFree?: boolean };
+        platform?: Partial<PlatformSettings>;
         pushSubs?: PushSub[];
         pushVapid?: { publicKey: string; privateKey: string } | null;
         customServices?: Array<[string, SeedService[]]>;
@@ -947,7 +947,7 @@ function restoreSnapshot(raw: string | null): void {
       state.bonusFreeMonths = new Map(d.bonusFreeMonths ?? []);
       state.pausedShops = new Set(d.pausedShops ?? []);
       state.shopLiveSince = new Map(d.shopLiveSince ?? []);
-      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false };
+      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false, germanCash: d.platform?.germanCash === true };
       state.pushSubs = Array.isArray(d.pushSubs) ? d.pushSubs : [];
       state.pushVapid = d.pushVapid ?? null;
       state.customServices = new Map(d.customServices ?? []);
@@ -4506,8 +4506,12 @@ export function setBookingStatus(
     if (b.status !== 'confirmed' && b.status !== 'completed') throw new Error('not_completable');
     b.status = 'completed';
     b.completedAt = Date.now();
-    b.paidCents = b.quote.totalCents;
-    if (settledBy) b.settledBy = settledBy;
+    // Without cash functions the visit completes, but what changed hands at the
+    // salon is not ours to record: paidCents stays what was paid online.
+    if (cashFunctionsOn(shopId)) {
+      b.paidCents = b.quote.totalCents;
+      if (settledBy) b.settledBy = settledBy;
+    }
     accrueCommission(b);
     creditReferral(b);
     persist();
@@ -4726,6 +4730,7 @@ export function buyGiftCard(
   opts: { toName?: string; fromName?: string; message?: string } = {},
   payment?: { method: PaymentMethod; label: string },
 ): GiftCard {
+  assertSaleAllowed(shopId, payment);
   const card = mintGiftCard(shopId, deviceId, amountCents, opts, payment);
   persist();
   return card;
@@ -4766,6 +4771,7 @@ export function buyCorporateBatch(
   if (!name) throw new Error('company_required');
   if (!Number.isInteger(count) || count < CORP_MIN_CARDS || count > CORP_MAX_CARDS) throw new Error('bad_count');
   if (amountCents < GIFT_MIN_CENTS || amountCents > GIFT_MAX_CENTS) throw new Error('bad_amount');
+  assertSaleAllowed(shopId, payment);
   const discountPct = corporateDiscountPct(count);
   const codes: string[] = [];
   // mint, don't buy: one persist for the whole order, not one per card
@@ -5880,6 +5886,8 @@ export interface RevenueReport {
   byStaff: Array<{ id: string; name: string; count: number; revenueCents: number }>;
   /** how customers chose to pay — bookings with no online payment settle at the salon */
   byMethod: Array<{ method: PaymentMethod; count: number; revenueCents: number }>;
+  /** cash functions off: what was not paid online and belongs in the salon's own till; null = part of byMethod */
+  ownTill: { count: number; revenueCents: number } | null;
 }
 
 /**
@@ -6009,6 +6017,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
     byService: [],
     byStaff: [],
     byMethod: [],
+    ownTill: null,
   };
   if (!shop) return empty;
 
@@ -6021,6 +6030,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
   const byService = new Map<string, { count: number; revenueCents: number }>();
   const byStaff = new Map<string, { count: number; revenueCents: number }>();
   const byMethod = new Map<PaymentMethod, { count: number; revenueCents: number }>();
+  const ownTill = cashFunctionsOn(shopId) ? null : { count: 0, revenueCents: 0 };
 
   let walkInCents = 0;
   let bookedCents = 0;
@@ -6040,8 +6050,15 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
       const staff = byStaff.get(b.staffId) ?? { count: 0, revenueCents: 0 };
       byStaff.set(b.staffId, { count: staff.count + 1, revenueCents: staff.revenueCents + b.quote.totalCents });
       const method = b.payment?.method ?? 'at_salon';
-      const pm = byMethod.get(method) ?? { count: 0, revenueCents: 0 };
-      byMethod.set(method, { count: pm.count + 1, revenueCents: pm.revenueCents + b.quote.totalCents });
+      const viaMethod = ownTill ? onlinePartCents(b) : b.quote.totalCents;
+      if (ownTill && viaMethod < b.quote.totalCents) {
+        ownTill.count += 1;
+        ownTill.revenueCents += b.quote.totalCents - viaMethod;
+      }
+      if (!ownTill || viaMethod > 0) {
+        const pm = byMethod.get(method) ?? { count: 0, revenueCents: 0 };
+        byMethod.set(method, { count: pm.count + 1, revenueCents: pm.revenueCents + viaMethod });
+      }
       // A basket's total is split across its services by list price, so a
       // two-service booking doesn't credit both with the whole ticket.
       const prices = b.serviceIds.map((id) => serviceOf(shop, id)?.basePriceCents ?? 0);
@@ -6089,6 +6106,7 @@ export function revenueReport(shopId: string, fromIso: string, toIso: string): R
     byMethod: [...byMethod.entries()]
       .map(([method, v]) => ({ method, ...v }))
       .sort((a, b) => b.revenueCents - a.revenueCents),
+    ownTill,
   };
 }
 
@@ -6117,6 +6135,8 @@ export interface DayCloseReport {
   feesCents: number;
   refundedCents: number;
   byMethod: Array<{ method: PaymentMethod; count: number; cents: number }>;
+  /** cash functions off: byMethod holds only what was paid online, this the rest (without tips); null = cash is recorded here */
+  ownTillCents: number | null;
   /** all checklists ticked off? null = the shop has none configured */
   checklistsComplete: boolean | null;
 }
@@ -6137,6 +6157,7 @@ export function dayCloseReport(shopId: string, isoDate: string): DayCloseReport 
     feesCents: 0,
     refundedCents: 0,
     byMethod: [],
+    ownTillCents: cashFunctionsOn(shopId) ? null : 0,
     checklistsComplete: null,
   };
   if (!shop) return report;
@@ -6156,8 +6177,14 @@ export function dayCloseReport(shopId: string, isoDate: string): DayCloseReport 
       report.vatCents += b.quote.vatCents;
       report.tipsCents += b.tipCents ?? 0;
       const method = b.payment?.method ?? 'at_salon';
+      let cents = b.quote.totalCents + (b.tipCents ?? 0);
+      if (report.ownTillCents !== null) {
+        cents = onlinePartCents(b);
+        report.ownTillCents += b.quote.totalCents - cents;
+        if (cents === 0) continue;
+      }
       const row = byMethod.get(method) ?? { count: 0, cents: 0 };
-      byMethod.set(method, { count: row.count + 1, cents: row.cents + b.quote.totalCents + (b.tipCents ?? 0) });
+      byMethod.set(method, { count: row.count + 1, cents: row.cents + cents });
     } else if (b.status === 'no_show') {
       report.noShowCount += 1;
       report.feesCents += b.cancellation?.feeCents ?? 0;
@@ -6729,7 +6756,14 @@ export function submitShopApplication(deviceId: string, data: Record<string, unk
   return app;
 }
 
-export function platformSettings(): { requireApproval: boolean; ownCustomersFree: boolean } {
+export interface PlatformSettings {
+  requireApproval: boolean;
+  ownCustomersFree: boolean;
+  /** may German salons record cash? Off until a certified till (TSE) question is settled */
+  germanCash: boolean;
+}
+
+export function platformSettings(): PlatformSettings {
   return { ...state.platform };
 }
 
@@ -6777,6 +6811,39 @@ export function rejectApplication(id: string, reason: string): ShopApplication {
 export function setOwnCustomersFree(on: boolean): void {
   state.platform = { ...state.platform, ownCustomersFree: on };
   persist();
+}
+
+/** Platform switch: the cash functions of German salons (see cashFunctionsOn). */
+export function setGermanCash(on: boolean): void {
+  state.platform = { ...state.platform, germanCash: on };
+  persist();
+}
+
+/**
+ * May this salon record cash here — "paid cash", the cash book, sales at the
+ * counter? In Germany software that CAN record cash counts as a till and needs
+ * a certified TSE (AEAO zu § 146a AO, 1.2), so German salons have none of it
+ * until the platform switches it on. What was recorded before stays stored.
+ */
+export function cashFunctionsOn(shopId: string): boolean {
+  return state.platform.germanCash || shopCountry(shopId) !== 'DE';
+}
+
+/**
+ * The part of a visit that was paid online. Worked out from the booking, not
+ * read from paidCents: a visit completed with cash functions on is marked paid
+ * in full. Products sold on the day are never part of the online payment.
+ */
+function onlinePartCents(b: Booking): number {
+  if (!b.payment || b.payment.method === 'at_salon') return 0;
+  const shelf = (b.retail ?? []).reduce((n, l) => n + l.priceCents * l.qty, 0);
+  const online = b.quote.depositCents > 0 ? b.quote.depositCents : b.quote.totalCents - shelf;
+  return Math.min(Math.max(online, 0), b.quote.totalCents);
+}
+
+/** A sale with no online payment behind it is a sale at the counter, i.e. cash. */
+function assertSaleAllowed(shopId: string, payment?: { method: PaymentMethod }): void {
+  if ((!payment || payment.method === 'at_salon') && !cashFunctionsOn(shopId)) throw new Error('cash_off');
 }
 
 /** Typed in by the business itself (walk-in, phone): the internal identity of exactly this business. */
@@ -8083,6 +8150,7 @@ export function addCashEntry(
   iso: string,
   input: { kind: CashEntry['kind']; amountCents: number; note?: string },
 ): CashEntry {
+  if (!cashFunctionsOn(shopId)) throw new Error('cash_off');
   if (!['float', 'expense', 'tip_payout', 'correction', 'count'].includes(input.kind)) throw new Error('bad_kind');
   const cents = Math.round(input.amountCents);
   if (!Number.isFinite(cents)) throw new Error('bad_amount');
@@ -8102,6 +8170,7 @@ export function addCashEntry(
 }
 
 export function deleteCashEntry(shopId: string, iso: string, id: string): void {
+  if (!cashFunctionsOn(shopId)) throw new Error('cash_off');
   const key = `${shopId}:${iso}`;
   state.cashEntries.set(key, (state.cashEntries.get(key) ?? []).filter((e) => e.id !== id));
   persist();
@@ -8673,6 +8742,7 @@ export function buyPackage(
 ): OwnedPackage {
   const offer = packageOffers(shopId).find((o) => o.id === offerId);
   if (!offer) throw new Error('not_found');
+  assertSaleAllowed(shopId, payment);
   const pk: OwnedPackage = {
     id: `pk-${state.seq++}-${Date.now().toString(36)}`,
     offerId: offer.id,

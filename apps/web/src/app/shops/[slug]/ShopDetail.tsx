@@ -7,6 +7,7 @@ import { ShopGallery } from '@/components/ShopGallery';
 import { HoursTable, OpenBadge, useShopHours } from '@/components/ShopHours';
 import { useI18n, type MsgKey } from '@/lib/i18n';
 import { money, weekdayShort } from '@/lib/format';
+import { useCashOn } from '@/lib/use-cash';
 import { apiShopReviews, apiShopLogo, apiShopPhotos, apiShopServices, apiShopAnnouncement, apiShopTrust, apiDayForecast, apiStampStatus, apiPublicQueue, apiPackageOffers, apiBuyPackage, apiMembershipOffer, apiMyMembership, apiJoinMembership, apiLeaveMembership, apiAccessFacts, apiStaffPhotos, apiShopStaffMeta, apiRequestQuote, apiFollowedStaff, apiToggleFollow, apiShopBadges } from '@/lib/api';
 import { SALON_BADGES, type BadgeId } from '@/core/store';
 import { Heart } from '@/components/Heart';
@@ -542,6 +543,8 @@ function PackagesPromo({ shopId }: { shopId: string }) {
   const [services, setServices] = useState<Map<string, { name: { en: string; de: string }; basePriceCents: number }>>(new Map());
   const [bought, setBought] = useState<string | null>(null);
 
+  // sold "at the salon" only, so not on offer where cash functions are off
+  const cashOn = useCashOn(shopId);
   useEffect(() => {
     void apiPackageOffers(shopId).then(setOffers);
     void apiShopServices(shopId).then((live) => {
@@ -551,7 +554,7 @@ function PackagesPromo({ shopId }: { shopId: string }) {
     });
   }, [shopId]);
 
-  if (offers.length === 0) return null;
+  if (!cashOn || offers.length === 0) return null;
   return (
     <>
       {offers.map((o) => {
