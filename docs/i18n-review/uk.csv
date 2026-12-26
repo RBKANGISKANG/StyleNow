@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","Ми вручну перевіряємо кожен салон — зазвичай протягом 2 робочих днів. Ми зв’яжемося з тобою на {email}.","","",""
 "p_pending","Application {ref} · under review","Заявка {ref} · на розгляді","","",""
 "p_required","Please fill the highlighted required fields.","Заповни, будь ласка, виділені обов’язкові поля.","","",""
+"adm_cash","Cash functions for German salons","Операції з готівкою для німецьких салонів","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Увімк.: німецькі салони можуть позначати візити як оплачені готівкою, вести касову книгу та продавати подарункові картки на місці. Перед увімкненням порадься з податковим консультантом.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Вимк.: німецькі салони обліковують готівку у власній касі. Онлайн-запис і онлайн-оплата працюють як завжди.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Оплата готівкою та подарункові картки, продані на місці, обліковуються у власній касі салону. Онлайн-записи й онлайн-оплата йдуть через StyleNow як завжди.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Зараз не продаються: ці картки поки не можна оплатити онлайн. Уже продані картки залишаються дійсними.","","",""

@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","Nirrevedu kull ħanut bl-idejn — tipikament fi żmien 2 ijiem tax-xogħol. Tisma' minna fuq {email}.","","",""
 "p_pending","Application {ref} · under review","Applikazzjoni {ref} · taħt reviżjoni","","",""
 "p_required","Please fill the highlighted required fields.","Jekk jogħġbok imla l-oqsma meħtieġa mmarkati.","","",""
+"adm_cash","Cash functions for German salons","Funzjonijiet tal-flus kontanti għas-saluni Ġermaniżi","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Mixgħul: is-saluni Ġermaniżi jistgħu jimmarkaw żjarat bħala mħallsa fi flus kontanti, iżommu ktieb tal-kaxxa u jbigħu gift cards fuq il-bank. Staqsi lil konsulent tat-taxxa qabel tixgħelha.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Mitfi: is-saluni Ġermaniżi jirreġistraw il-flus kontanti fil-kaxxa tagħhom stess. L-ibbukkjar u l-ħlas online jaħdmu bħas-soltu.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Il-ħlasijiet fi flus kontanti u l-gift cards mibjugħa fuq il-bank imorru fil-kaxxa tas-salon tiegħek stess. L-ibbukkjar u l-ħlasijiet online jgħaddu minn StyleNow bħas-soltu.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Bħalissa mhumiex għall-bejgħ: dawn il-karti għadhom ma jistgħux jitħallsu online. Il-karti diġà mibjugħa jibqgħu validi.","","",""

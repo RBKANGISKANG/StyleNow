@@ -58,6 +58,10 @@ setLocalPersistence(false);
 
 // --- Luhn & brands (the gateways' published test numbers) --------------------
 
+// Cash is off for German salons by default (tested at the end); the drawer rules below need it on.
+assert.equal(storeAll.platformSettings().germanCash, false, 'cash is off for German salons until the platform says otherwise');
+storeAll.setGermanCash(true);
+
 assert.ok(luhnValid('4242 4242 4242 4242'), 'Stripe’s Visa test PAN is Luhn-valid');
 assert.ok(luhnValid('5555 5555 5555 4444'), 'Mastercard test PAN');
 assert.ok(luhnValid('3782 822463 10005'), 'Amex test PAN');
@@ -3240,6 +3244,59 @@ if (walkInShop()) {
   S.setCalendarFeed(shop.id, null, 'c'.repeat(40));
   assert.equal(S.calendarFeedEvents(T1), null, 'a new address switches the old one off');
   assert.ok(!('calendarFeeds' in S.exportShopConfig(shop.id)), 'secret addresses are never synced');
+}
+
+// ---------------------------------------------------------------------------
+// cash functions of German salons: off until the platform switches them on
+// ---------------------------------------------------------------------------
+{
+  const S = storeAll;
+  const de = allShops().find((s) => s.id === 'shop-fadehouse')!;
+  const iso = todayIso();
+  const online = { method: 'card', label: 'Visa ····4242' } as const;
+  const counter = { method: 'at_salon', label: 'x' } as const;
+  const visit = (dev: string) => {
+    for (let d = 1; d <= 45; d++) {
+      const s = availability(de.id, [effectiveServices(de.id)[0].id], addDays(todayIso(), d), dev, null).slots.find((x) => x.start > Date.now());
+      if (!s) continue;
+      const h = createHold({ shopId: de.id, serviceIds: [effectiveServices(de.id)[0].id], staffId: null, startsAt: s.start, deviceId: dev, guestName: 'Cash off', idempotencyKey: dev });
+      confirmBooking(h.bookingId, counter);
+      return h.bookingId;
+    }
+    throw new Error('fixture: no seat');
+  };
+  const kept = addCashEntry(de.id, iso, { kind: 'float', amountCents: 1000 });
+  S.setGermanCash(false);
+  assert.equal(S.shopCountry(de.id), 'DE');
+  assert.equal(S.cashFunctionsOn(de.id), false);
+  assert.throws(() => addCashEntry(de.id, iso, { kind: 'float', amountCents: 500 }), /cash_off/);
+  assert.throws(() => deleteCashEntry(de.id, iso, kept.id), /cash_off/, 'old records cannot be removed either');
+  assert.ok(drawerReport(de.id, iso).entries.some((e) => e.id === kept.id), 'what was recorded before stays');
+  assert.throws(() => sellGiftCardAtCounter(de.id, 5000), /cash_off/);
+  assert.throws(() => buyGiftCard(de.id, 'dev-cash-off', 5000, {}, counter), /cash_off/);
+  assert.throws(() => buyGiftCard(de.id, 'dev-cash-off', 5000), /cash_off/, 'a card nobody paid for is not handed out');
+  assert.throws(() => S.buyCorporateBatch(de.id, 'dev-cash-off', 'ACME', 5, 5000), /cash_off/);
+  assert.ok(buyGiftCard(de.id, 'dev-cash-off', 5000, {}, online).code, 'online purchases go on as before');
+  const offer = S.savePackageOffer(de.id, { serviceId: effectiveServices(de.id)[0].id, count: 5, priceCents: 10000 });
+  assert.throws(() => buyPackage(de.id, offer.id, 'dev-cash-off', counter), /cash_off/);
+  assert.throws(() => buyPackage(de.id, offer.id, 'dev-cash-off'), /cash_off/, 'a prepaid card nobody paid for is not handed out');
+  S.deletePackageOffer(de.id, offer.id);
+  const a = visit('dev-cash-off-1');
+  setBookingStatus(de.id, a, 'completed', 'cash');
+  assert.equal(getBooking(a)!.status, 'completed', 'the visit still completes');
+  assert.equal(getBooking(a)!.settledBy, undefined, '…without a cash record');
+
+  // A salon in another country keeps them.
+  const appAt = S.submitShopApplication('dev-cash-at', { business: { displayName: 'Wien Test', country: 'AT' }, services: [], locations: [] });
+  appAt.shopId = 'shop-cash-at';
+  assert.equal(S.shopCountry('shop-cash-at'), 'AT');
+  assert.equal(S.cashFunctionsOn('shop-cash-at'), true);
+
+  S.setGermanCash(true);
+  const b = visit('dev-cash-off-2');
+  setBookingStatus(de.id, b, 'completed', 'cash');
+  assert.equal(getBooking(b)!.settledBy, 'cash', 'switched on, everything is back');
+  deleteCashEntry(de.id, iso, kept.id);
 }
 
 console.log('OK — every batch checks out: payments, loyalty, floor, records, scheduling, money products, care & safety, discovery & ops, verticals, round 5, its review fixes, and paying at the salon');

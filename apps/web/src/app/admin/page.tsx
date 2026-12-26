@@ -20,6 +20,7 @@ import {
   apiAdminDecide,
   apiAdminOverview,
   apiAdminSetPaused,
+  apiAdminSetGermanCash,
   apiAdminSetOwnCustomersFree,
   apiAdminSetRequireApproval,
   apiAdminSettings,
@@ -94,6 +95,7 @@ export default function AdminPage() {
   const [overview, setOverview] = useState<PlatformOverview | null>(null);
   const [requireApproval, setRequire] = useState(false);
   const [ownFree, setOwnFree] = useState(true);
+  const [germanCash, setGermanCash] = useState(false);
   const [selected, setSelected] = useState<Selected>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -117,6 +119,7 @@ export default function AdminPage() {
       setOverview(o);
       setRequire(s.requireApproval);
       setOwnFree(s.ownCustomersFree);
+      setGermanCash(s.germanCash);
       setError(null);
     } catch (e) {
       onError(e);
@@ -266,6 +269,25 @@ export default function AdminPage() {
         <span>
           <b>{t('adm_own')}</b>
           <span className="adm-muted"> — {t(ownFree ? 'adm_own_on' : 'adm_own_off')}</span>
+        </span>
+      </label>
+
+      <label className="adm-require adm-cash panel">
+        <span className="switch">
+          <input
+            type="checkbox"
+            checked={germanCash}
+            disabled={busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(() => apiAdminSetGermanCash(on));
+            }}
+          />
+          <span className="knob" />
+        </span>
+        <span>
+          <b>{t('adm_cash')}</b>
+          <span className="adm-muted"> — {t(germanCash ? 'adm_cash_on' : 'adm_cash_off')}</span>
         </span>
       </label>
 

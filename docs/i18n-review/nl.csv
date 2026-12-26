@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","We beoordelen elke zaak met de hand — meestal binnen 2 werkdagen. Je hoort van ons op {email}.","","",""
 "p_pending","Application {ref} · under review","Aanvraag {ref} · in beoordeling","","",""
 "p_required","Please fill the highlighted required fields.","Vul de gemarkeerde verplichte velden in.","","",""
+"adm_cash","Cash functions for German salons","Contantfuncties voor Duitse salons","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Aan: Duitse salons kunnen bezoeken als contant betaald markeren, een kasboek bijhouden en cadeaukaarten aan de balie verkopen. Vraag een belastingadviseur voordat je dit aanzet.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Uit: Duitse salons registreren contant geld in hun eigen kassa. Online boeken en online betalen werken zoals altijd.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Contante betalingen en aan de balie verkochte cadeaukaarten horen in de eigen kassa van je salon. Online boekingen en betalingen lopen zoals altijd via StyleNow.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Nu niet te koop: deze kaarten kunnen nog niet online worden betaald. Al verkochte kaarten blijven geldig.","","",""

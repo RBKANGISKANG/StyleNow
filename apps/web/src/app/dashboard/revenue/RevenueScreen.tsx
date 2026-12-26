@@ -17,6 +17,7 @@ import { toCsv, eurDe } from '@/lib/csv';
 import { RevenueChart } from '@/components/RevenueChart';
 import { DayClose } from '@/components/DayClose';
 import { FiscalNote } from '@/components/FiscalNote';
+import { useCashOn } from '@/lib/use-cash';
 import { OperatorShell } from '../shell';
 import type { ShopRef } from '@/lib/owned-shops';
 import { todayIso, addDays } from '@/core/time';
@@ -36,6 +37,7 @@ export function RevenueScreen({ shops }: { shops: ShopRef[] }) {
 }
 
 function RevenueTab({ shopId }: { shopId: string }) {
+  const cashOn = useCashOn(shopId);
   const { t, lang } = useI18n();
   const [period, setPeriod] = useState<Period>('d7');
   const [closeIso, setCloseIso] = useState(todayIso());
@@ -327,6 +329,7 @@ function RevenueTab({ shopId }: { shopId: string }) {
             </section>
           )}
 
+          {cashOn && (
           <section className="section">
             <h2>🎁 {t('gcs_title')}</h2>
             <div className="panel" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -357,6 +360,7 @@ function RevenueTab({ shopId }: { shopId: string }) {
               )}
             </div>
           </section>
+          )}
 
           <section className="section">
             <h2>🧾 {t('zb_title')}</h2>
@@ -382,7 +386,8 @@ function RevenueTab({ shopId }: { shopId: string }) {
           </section>
           {closeOpen && <DayClose shopId={shopId} iso={closeIso} onClose={() => setCloseOpen(false)} />}
 
-          <CashPanel shopId={shopId} />
+          {cashOn && <CashPanel shopId={shopId} />}
+          {cashOn === false && <p className="cash-off" style={{ fontSize: '0.82rem', color: 'var(--ink-soft)', margin: '12px 0' }}>💶 {t('cash_off_note')}</p>}
           <CommissionPanel shopId={shopId} />
           <UtilizationPanel shopId={shopId} />
 

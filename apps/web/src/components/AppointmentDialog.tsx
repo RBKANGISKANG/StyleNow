@@ -10,6 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useI18n, type MsgKey } from '@/lib/i18n';
+import { useCashOn } from '@/lib/use-cash';
 import { money, timeOf } from '@/lib/format';
 import {
   apiAvailability,
@@ -68,6 +69,7 @@ export function AppointmentDialog({
   onChanged: (msg: string) => void;
 }) {
   const { t, lang } = useI18n();
+  const cashOn = useCashOn(shopId);
   const [moving, setMoving] = useState(false);
   const [moveStaff, setMoveStaff] = useState<string | null>(null);
   const [moveDate, setMoveDate] = useState('');
@@ -164,7 +166,7 @@ export function AppointmentDialog({
             <>
               {live && (
                 <>
-                  {unpaid ? (
+                  {unpaid && cashOn ? (
                     <>
                       <button className="btn btn-soft" disabled={busy} onClick={() => void setStatus('completed', 'cash')}>
                         💶 {t('sb_cash')}
@@ -174,7 +176,7 @@ export function AppointmentDialog({
                       </button>
                     </>
                   ) : (
-                    <button className="btn btn-soft" disabled={busy} onClick={() => void setStatus('completed')}>
+                    <button className="btn btn-soft" disabled={busy || (unpaid && cashOn === null)} onClick={() => void setStatus('completed')}>
                       ✓ {t('mark_completed')}
                     </button>
                   )}

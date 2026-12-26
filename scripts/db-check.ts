@@ -150,7 +150,7 @@ function simulate(): void {
     const slot = pick(availability(shop.id, [svc.id], day, dev, null).slots);
     if (!slot) continue;
     try {
-      const card = rnd() < 0.25 ? buyGiftCard(shop.id, dev, 1000 + Math.floor(rnd() * 8000)) : null;
+      const card = rnd() < 0.25 ? buyGiftCard(shop.id, dev, 1000 + Math.floor(rnd() * 8000), {}, { method: 'card', label: 'Visa ····4242' }) : null;
       const h = createHold({ shopId: shop.id, serviceIds: [svc.id], staffId: null, startsAt: slot.start, deviceId: dev, guestName: 'Sim', idempotencyKey: `sim-${i}`, voucherCode: card?.code });
       if (rnd() < 0.1) continue; // abandoned at checkout
       confirmBooking(h.bookingId);

@@ -531,7 +531,7 @@ interface State {
   bonusFreeMonths: Map<string, number>; // shopId → extra commission-free months earned
   pausedShops: Set<string>; // taken off search and booking by the platform
   shopLiveSince: Map<string, string>; // shopId → ISO date it went live (the commission-free months start here)
-  platform: { requireApproval: boolean; ownCustomersFree: boolean };
+  platform: PlatformSettings;
   pushSubs: PushSub[]; // phones and browsers that asked for notifications
   pushVapid: { publicKey: string; privateKey: string } | null; // web-push server keys, made once
   customServices: Map<string, SeedService[]>; // shopId → services the shop added
@@ -642,7 +642,7 @@ const state: State =
     bonusFreeMonths: new Map(),
     pausedShops: new Set(),
     shopLiveSince: new Map(),
-    platform: { requireApproval: false, ownCustomersFree: true },
+    platform: { requireApproval: false, ownCustomersFree: true, germanCash: false },
     pushSubs: [],
     pushVapid: null,
     customServices: new Map(),
@@ -867,7 +867,7 @@ function restoreSnapshot(raw: string | null): void {
         bonusFreeMonths?: Array<[string, number]>;
         pausedShops?: string[];
         shopLiveSince?: Array<[string, string]>;
-        platform?: { requireApproval?: boolean; ownCustomersFree?: boolean };
+        platform?: Partial<PlatformSettings>;
         pushSubs?: PushSub[];
         pushVapid?: { publicKey: string; privateKey: string } | null;
         customServices?: Array<[string, SeedService[]]>;
@@ -947,7 +947,7 @@ function restoreSnapshot(raw: string | null): void {
       state.bonusFreeMonths = new Map(d.bonusFreeMonths ?? []);
       state.pausedShops = new Set(d.pausedShops ?? []);
       state.shopLiveSince = new Map(d.shopLiveSince ?? []);
-      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false };
+      state.platform = { requireApproval: d.platform?.requireApproval === true, ownCustomersFree: d.platform?.ownCustomersFree !== false, germanCash: d.platform?.germanCash === true };
       state.pushSubs = Array.isArray(d.pushSubs) ? d.pushSubs : [];
       state.pushVapid = d.pushVapid ?? null;
       state.customServices = new Map(d.customServices ?? []);
@@ -4507,7 +4507,8 @@ export function setBookingStatus(
     b.status = 'completed';
     b.completedAt = Date.now();
     b.paidCents = b.quote.totalCents;
-    if (settledBy) b.settledBy = settledBy;
+    // the visit still completes; only the cash record is left out
+    if (settledBy && (settledBy !== 'cash' || cashFunctionsOn(shopId))) b.settledBy = settledBy;
     accrueCommission(b);
     creditReferral(b);
     persist();
@@ -4726,6 +4727,7 @@ export function buyGiftCard(
   opts: { toName?: string; fromName?: string; message?: string } = {},
   payment?: { method: PaymentMethod; label: string },
 ): GiftCard {
+  assertSaleAllowed(shopId, payment);
   const card = mintGiftCard(shopId, deviceId, amountCents, opts, payment);
   persist();
   return card;
@@ -4766,6 +4768,7 @@ export function buyCorporateBatch(
   if (!name) throw new Error('company_required');
   if (!Number.isInteger(count) || count < CORP_MIN_CARDS || count > CORP_MAX_CARDS) throw new Error('bad_count');
   if (amountCents < GIFT_MIN_CENTS || amountCents > GIFT_MAX_CENTS) throw new Error('bad_amount');
+  assertSaleAllowed(shopId, payment);
   const discountPct = corporateDiscountPct(count);
   const codes: string[] = [];
   // mint, don't buy: one persist for the whole order, not one per card
@@ -6729,7 +6732,14 @@ export function submitShopApplication(deviceId: string, data: Record<string, unk
   return app;
 }
 
-export function platformSettings(): { requireApproval: boolean; ownCustomersFree: boolean } {
+export interface PlatformSettings {
+  requireApproval: boolean;
+  ownCustomersFree: boolean;
+  /** may German salons record cash? Off until a certified till (TSE) question is settled */
+  germanCash: boolean;
+}
+
+export function platformSettings(): PlatformSettings {
   return { ...state.platform };
 }
 
@@ -6777,6 +6787,27 @@ export function rejectApplication(id: string, reason: string): ShopApplication {
 export function setOwnCustomersFree(on: boolean): void {
   state.platform = { ...state.platform, ownCustomersFree: on };
   persist();
+}
+
+/** Platform switch: the cash functions of German salons (see cashFunctionsOn). */
+export function setGermanCash(on: boolean): void {
+  state.platform = { ...state.platform, germanCash: on };
+  persist();
+}
+
+/**
+ * May this salon record cash here — "paid cash", the cash book, sales at the
+ * counter? In Germany software that CAN record cash counts as a till and needs
+ * a certified TSE (AEAO zu § 146a AO, 1.2), so German salons have none of it
+ * until the platform switches it on. What was recorded before stays stored.
+ */
+export function cashFunctionsOn(shopId: string): boolean {
+  return state.platform.germanCash || shopCountry(shopId) !== 'DE';
+}
+
+/** A sale with no online payment behind it is a sale at the counter, i.e. cash. */
+function assertSaleAllowed(shopId: string, payment?: { method: PaymentMethod }): void {
+  if ((!payment || payment.method === 'at_salon') && !cashFunctionsOn(shopId)) throw new Error('cash_off');
 }
 
 /** Typed in by the business itself (walk-in, phone): the internal identity of exactly this business. */
@@ -8083,6 +8114,7 @@ export function addCashEntry(
   iso: string,
   input: { kind: CashEntry['kind']; amountCents: number; note?: string },
 ): CashEntry {
+  if (!cashFunctionsOn(shopId)) throw new Error('cash_off');
   if (!['float', 'expense', 'tip_payout', 'correction', 'count'].includes(input.kind)) throw new Error('bad_kind');
   const cents = Math.round(input.amountCents);
   if (!Number.isFinite(cents)) throw new Error('bad_amount');
@@ -8102,6 +8134,7 @@ export function addCashEntry(
 }
 
 export function deleteCashEntry(shopId: string, iso: string, id: string): void {
+  if (!cashFunctionsOn(shopId)) throw new Error('cash_off');
   const key = `${shopId}:${iso}`;
   state.cashEntries.set(key, (state.cashEntries.get(key) ?? []).filter((e) => e.id !== id));
   persist();
@@ -8673,6 +8706,7 @@ export function buyPackage(
 ): OwnedPackage {
   const offer = packageOffers(shopId).find((o) => o.id === offerId);
   if (!offer) throw new Error('not_found');
+  assertSaleAllowed(shopId, payment);
   const pk: OwnedPackage = {
     id: `pk-${state.seq++}-${Date.now().toString(36)}`,
     offerId: offer.id,

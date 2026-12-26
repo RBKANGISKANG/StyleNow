@@ -353,3 +353,8 @@
 "p_done_body","We review every shop by hand — typically within 2 business days. You will hear from us at {email}.","Mēs pārbaudām katru salonu ar roku — parasti 2 darbdienu laikā. Mēs ar tevi sazināsimies uz {email}.","","",""
 "p_pending","Application {ref} · under review","Pieteikums {ref} · tiek izskatīts","","",""
 "p_required","Please fill the highlighted required fields.","Lūdzu, aizpildi izceltos obligātos laukus.","","",""
+"adm_cash","Cash functions for German salons","Skaidras naudas funkcijas Vācijas saloniem","","",""
+"adm_cash_on","On: German salons can mark visits as paid in cash, keep a cash book and sell gift cards at the counter. Ask a tax adviser before switching this on.","Ieslēgts: Vācijas saloni var atzīmēt apmeklējumus kā apmaksātus skaidrā naudā, vest kases grāmatu un pārdot dāvanu kartes uz vietas. Pirms ieslēgšanas konsultējies ar nodokļu konsultantu.","","",""
+"adm_cash_off","Off: German salons record cash in their own till. Online booking and online payment work as usual.","Izslēgts: Vācijas saloni skaidru naudu uzskaita savā kasē. Tiešsaistes rezervācijas un maksājumi darbojas kā parasti.","","",""
+"cash_off_note","Cash payments and gift cards sold at the counter belong in your salon’s own till. Online bookings and online payments run through StyleNow as usual.","Skaidras naudas maksājumi un uz vietas pārdotās dāvanu kartes jāuzskaita salona kasē. Tiešsaistes rezervācijas un maksājumi kā parasti notiek caur StyleNow.","","",""
+"pk_cash_off","Not on sale right now: these cards cannot be paid online yet. Cards already sold stay valid.","Pašlaik netiek pārdotas: par šīm kartēm vēl nevar samaksāt tiešsaistē. Jau pārdotās kartes paliek derīgas.","","",""
